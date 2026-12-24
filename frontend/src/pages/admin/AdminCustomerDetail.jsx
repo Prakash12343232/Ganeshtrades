@@ -1,8 +1,8 @@
 import { useState, useEffect, useCallback } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
-import { getUser, updateUser, getOrders, getCreditHistory } from '../../services/api';
+import { getUser, updateUser, getOrders, getCreditHistory, lockCustomerKhata, unlockCustomerKhata } from '../../services/api';
 import toast from 'react-hot-toast';
-import { FiArrowLeft, FiPackage, FiCreditCard, FiEdit2, FiCheck, FiX } from 'react-icons/fi';
+import { FiArrowLeft, FiPackage, FiCreditCard, FiEdit2, FiCheck, FiX, FiLock, FiUnlock } from 'react-icons/fi';
 
 const ORDER_STATUS_COLORS = {
   pending: 'bg-yellow-100 text-yellow-700',
@@ -32,6 +32,9 @@ export default function AdminCustomerDetail() {
   const [activeTab, setActiveTab] = useState('orders');
   const [editing, setEditing] = useState(false);
   const [editForm, setEditForm] = useState({});
+  const [khataModal, setKhataModal] = useState(null); // 'lock' | 'unlock' | null
+  const [khataReason, setKhataReason] = useState('');
+  const [khataSubmitting, setKhataSubmitting] = useState(false);
 
   const fetchUser = useCallback(async () => {
     try {
@@ -94,6 +97,33 @@ export default function AdminCustomerDetail() {
     } catch { toast.error('Failed'); }
   };
 
+  const handleKhataSubmit = async (e) => {
+    e.preventDefault();
+    if (!khataModal) return;
+    const reason = khataReason.trim();
+    if (reason.length < 3 || reason.length > 500) {
+      toast.error(`Please enter a clear ${khataModal === 'lock' ? 'lock' : 'unlock'} reason (3 to 500 characters)`);
+      return;
+    }
+    setKhataSubmitting(true);
+    try {
+      if (khataModal === 'lock') {
+        await lockCustomerKhata(id, { reason });
+        toast.success('Customer Khata locked');
+      } else {
+        await unlockCustomerKhata(id, { reason });
+        toast.success('Customer Khata unlocked');
+      }
+      setKhataModal(null);
+      setKhataReason('');
+      await fetchUser();
+    } catch (err) {
+      toast.error(err.response?.data?.message || 'Khata update failed');
+    } finally {
+      setKhataSubmitting(false);
+    }
+  };
+
   if (loading) {
     return <div className="flex items-center justify-center py-20"><div className="animate-spin rounded-full h-10 w-10 border-t-2 border-primary-500" /></div>;
   }
@@ -104,13 +134,38 @@ export default function AdminCustomerDetail() {
 
   return (
     <div className="animate-fadeIn">
-      <div className="flex items-center gap-3 mb-6">
+      <div className="flex flex-wrap items-center gap-3 mb-6">
         <button onClick={() => navigate('/admin/customers')} className="p-2 rounded-lg hover:bg-gray-100 text-gray-500"><FiArrowLeft className="w-5 h-5" /></button>
         <div>
-          <h1 className="text-2xl font-bold text-gray-800">{user.name}</h1>
+          <div className="flex items-center gap-2 flex-wrap">
+            <h1 className="text-2xl font-bold text-gray-800">{user.name}</h1>
+            {user.khataLocked ? (
+              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-bold bg-rose-100 text-rose-700 border border-rose-200">
+                <FiLock className="w-3 h-3" /> Khata Locked
+              </span>
+            ) : (
+              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-700 border border-emerald-200">
+                <FiUnlock className="w-3 h-3" /> Khata Active
+              </span>
+            )}
+          </div>
           <p className="text-sm text-gray-500">{user.mobile} &middot; {user.email}</p>
         </div>
-        <div className="ml-auto flex gap-2">
+        <div className="ml-auto flex flex-wrap gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              setKhataModal(user.khataLocked ? 'unlock' : 'lock');
+              setKhataReason('');
+            }}
+            className={`px-4 py-2 rounded-xl text-sm font-medium flex items-center gap-2 ${
+              user.khataLocked
+                ? 'bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
+                : 'bg-amber-50 text-amber-700 hover:bg-amber-100'
+            }`}
+          >
+            {user.khataLocked ? <><FiUnlock className="w-4 h-4" />Unlock Khata</> : <><FiLock className="w-4 h-4" />Lock Khata</>}
+          </button>
           <button onClick={() => setEditing(!editing)} className="px-4 py-2 rounded-xl text-sm font-medium bg-primary-50 text-primary-600 hover:bg-primary-100 flex items-center gap-2">
             <FiEdit2 className="w-4 h-4" />{editing ? 'Cancel' : 'Edit'}
           </button>
@@ -120,6 +175,25 @@ export default function AdminCustomerDetail() {
           </button>
         </div>
       </div>
+
+      {user.khataLocked && (
+        <div className="bg-rose-50 border border-rose-200 rounded-2xl p-4 mb-6 text-sm text-rose-800 flex items-center justify-between gap-4">
+          <div>
+            <p className="font-bold">Credit (Khata) Purchasing Locked</p>
+            <p className="text-xs text-rose-700 mt-0.5">
+              {user.khataLockReason ? `Reason: ${user.khataLockReason}` : 'Locked by admin'}{' '}
+              {user.khataLockedAt && `· Since ${new Date(user.khataLockedAt).toLocaleDateString('en-IN')}`}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => { setKhataModal('unlock'); setKhataReason(''); }}
+            className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-bold hover:bg-emerald-700 flex-shrink-0"
+          >
+            Unlock Now
+          </button>
+        </div>
+      )}
 
       {editing && (
         <div className="bg-white rounded-2xl border border-gray-100 p-6 mb-6 shadow-sm">
@@ -289,6 +363,52 @@ export default function AdminCustomerDetail() {
               ))}
             </div>
           )}
+        </div>
+      )}
+
+      {khataModal && (
+        <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4" role="dialog" aria-modal="true">
+          <div className="bg-white rounded-2xl p-6 w-full max-w-md shadow-xl">
+            <h3 className="font-bold text-lg text-gray-800 mb-1">
+              {khataModal === 'lock' ? `Lock Khata — ${user.name}` : `Unlock Khata — ${user.name}`}
+            </h3>
+            <p className="text-xs text-gray-500 mb-4">
+              {khataModal === 'lock'
+                ? 'Customer will remain able to log in, view history, and pay via Cash on Delivery or Online Payment. Credit (Khata) checkout will be blocked.'
+                : 'Restores Credit (Khata) checkout capability for this customer.'}
+            </p>
+            <form onSubmit={handleKhataSubmit} className="space-y-4">
+              <div>
+                <label className="block text-xs font-medium text-gray-600 mb-1">
+                  {khataModal === 'lock' ? 'Lock Reason *' : 'Unlock Reason *'}
+                </label>
+                <textarea
+                  rows={3}
+                  required
+                  minLength={3}
+                  maxLength={500}
+                  value={khataReason}
+                  onChange={e => setKhataReason(e.target.value)}
+                  placeholder={khataModal === 'lock' ? 'e.g., Overdue balance beyond 30 days' : 'e.g., Partial payment settled'}
+                  className="w-full px-3 py-2 border border-gray-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-primary-400"
+                />
+              </div>
+              <div className="flex gap-2">
+                <button type="button" onClick={() => setKhataModal(null)} className="flex-1 py-2.5 rounded-xl border border-gray-200 text-sm font-medium text-gray-600 hover:bg-gray-50">
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={khataSubmitting}
+                  className={`flex-1 py-2.5 rounded-xl text-sm font-bold text-white disabled:opacity-50 ${
+                    khataModal === 'lock' ? 'bg-amber-600 hover:bg-amber-700' : 'bg-emerald-600 hover:bg-emerald-700'
+                  }`}
+                >
+                  {khataSubmitting ? 'Saving...' : khataModal === 'lock' ? 'Confirm Lock' : 'Confirm Unlock'}
+                </button>
+              </div>
+            </form>
+          </div>
         </div>
       )}
     </div>

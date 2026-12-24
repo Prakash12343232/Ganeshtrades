@@ -1,6 +1,13 @@
 import { createContext, useContext, useState, useEffect } from 'react';
 import toast from 'react-hot-toast';
-import { calculateLoosePrice, formatWeight, getLooseRate } from '../utils/quantity';
+import { useAuth } from './AuthContext';
+import {
+  calculateLoosePrice,
+  formatWeight,
+  getEffectiveUnitPrice,
+  getLooseRate,
+  isWholesaleCustomer
+} from '../utils/quantity';
 
 const CartContext = createContext();
 
@@ -18,13 +25,18 @@ const getStoredCart = () => {
 };
 
 export const CartProvider = ({ children }) => {
+  const { user: authUser } = useAuth();
   const [items, setItems] = useState(getStoredCart);
 
   useEffect(() => {
     localStorage.setItem('gt_cart', JSON.stringify(items));
   }, [items]);
 
-  const addToCart = (product, quantity = 1) => {
+  const addToCart = (product, quantity = 1, options = {}) => {
+    const activeUser = options.user !== undefined ? options.user : authUser;
+    const effectivePrice = getEffectiveUnitPrice(product, activeUser);
+    const wholesaleApplied = Boolean(product?.wholesalePrice && isWholesaleCustomer(activeUser));
+
     setItems(prev => {
       const stock = product.stock != null ? product.stock : Infinity;
       const clampedQty = Math.max(1, Math.min(quantity, stock));
@@ -36,7 +48,16 @@ export const CartProvider = ({ children }) => {
         } else {
           toast.success(`Updated ${product.name} quantity`);
         }
-        return prev.map(i => i.product === product._id && !i.isLoose ? { ...i, quantity: nextQty, stock: existing.stock ?? stock } : i);
+        return prev.map(i => i.product === product._id && !i.isLoose
+          ? {
+              ...i,
+              quantity: nextQty,
+              stock: existing.stock ?? stock,
+              price: effectivePrice,
+              retailPrice: product.price,
+              isWholesalePrice: wholesaleApplied
+            }
+          : i);
       }
       if (clampedQty < quantity) {
         toast.success(`${product.name} limited to ${clampedQty} — only ${stock} in stock`);
@@ -44,7 +65,16 @@ export const CartProvider = ({ children }) => {
         toast.success(`${product.name} added to cart`);
       }
       if (clampedQty === 0) return prev;
-      return [...prev, { product: product._id, name: product.name, price: product.price, image: product.image, quantity: clampedQty, stock }];
+      return [...prev, {
+        product: product._id,
+        name: product.name,
+        price: effectivePrice,
+        retailPrice: product.price,
+        isWholesalePrice: wholesaleApplied,
+        image: product.image,
+        quantity: clampedQty,
+        stock
+      }];
     });
   };
 
@@ -66,7 +96,9 @@ export const CartProvider = ({ children }) => {
       return;
     }
 
-    const rate = Number(options.pricePerKg ?? getLooseRate(product, options.user));
+    const activeUser = options.user !== undefined ? options.user : authUser;
+    const rate = Number(options.pricePerKg ?? getLooseRate(product, activeUser));
+    const wholesaleApplied = Boolean(product?.wholesalePrice && isWholesaleCustomer(activeUser));
 
     setItems(prev => {
       const existing = prev.find(i => i.product === product._id && i.isLoose);
@@ -78,7 +110,15 @@ export const CartProvider = ({ children }) => {
           toast.success(`Updated ${product.name} quantity`);
         }
         return prev.map(i => i.product === product._id && i.isLoose
-          ? { ...i, quantityGrams: nextGrams, stockGrams, minOrderQtyGrams: minGrams, pricePerKg: rate, price: rate }
+          ? {
+              ...i,
+              quantityGrams: nextGrams,
+              stockGrams,
+              minOrderQtyGrams: minGrams,
+              pricePerKg: rate,
+              price: rate,
+              isWholesalePrice: wholesaleApplied
+            }
           : i);
       }
 
@@ -92,7 +132,8 @@ export const CartProvider = ({ children }) => {
         minOrderQtyGrams: minGrams,
         stockGrams,
         pricePerKg: rate,
-        price: rate
+        price: rate,
+        isWholesalePrice: wholesaleApplied
       }];
     });
   };

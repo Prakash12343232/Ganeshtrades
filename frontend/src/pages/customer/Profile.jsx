@@ -11,6 +11,8 @@ export default function Profile() {
   const navigate = useNavigate();
   const [form, setForm] = useState({
     name: user?.name || '', email: user?.email || '',
+    whatsappConsent: Boolean(user?.whatsappConsent),
+    whatsappNumber: user?.whatsappNumber || user?.mobile || '',
     address: {
       street: user?.address?.street || '', area: user?.address?.area || '',
       city: user?.address?.city || '', pincode: user?.address?.pincode || '',
@@ -139,6 +141,43 @@ export default function Profile() {
         </div>
       </div>
 
+      {/* Khata Account Status Card */}
+      <div className={`rounded-2xl border p-4 mb-6 ${
+        user?.khataLocked
+          ? 'bg-rose-950/30 border-rose-500/40'
+          : 'bg-navy-900 border-navy-800'
+      }`}>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <div className="flex items-center gap-2">
+              <span className="text-sm font-bold text-white">📖 Khata (Credit) Account Status</span>
+              <span className={`px-2.5 py-0.5 rounded-full text-xs font-bold ${
+                user?.khataLocked
+                  ? 'bg-rose-500/20 text-rose-300 border border-rose-500/40'
+                  : 'bg-mint-500/20 text-mint-300 border border-mint-500/40'
+              }`}>
+                {user?.khataLocked ? '🔒 Locked' : '🔓 Unlocked'}
+              </span>
+            </div>
+            {user?.khataLocked ? (
+              <p className="text-xs text-rose-300 mt-1">
+                Credit orders are paused.{user?.khataLockReason ? ` Reason: ${user.khataLockReason}.` : ''} You can still view past invoices and order via UPI/Card or COD.
+              </p>
+            ) : (
+              <p className="text-xs text-slate-400 mt-1">
+                {Number(user?.creditLimit) > 0
+                  ? `Credit Limit: ₹${Number(user.creditLimit).toLocaleString('en-IN')} · Used: ₹${Number(user.creditBalance || 0).toLocaleString('en-IN')} · Available: ₹${Math.max(0, Number(user.creditLimit || 0) - Number(user.creditBalance || 0)).toLocaleString('en-IN')}`
+                  : 'Khata credit facility is not enabled yet. Contact admin to request a credit limit.'}
+              </p>
+            )}
+          </div>
+          <div className="text-right text-xs text-slate-300">
+            <p className="text-slate-400">Khata Balance</p>
+            <p className="text-base font-bold text-amber-300">₹{Number(user?.creditBalance || 0).toLocaleString('en-IN')}</p>
+          </div>
+        </div>
+      </div>
+
       {/* Tabs */}
       <div className="flex gap-2 mb-6">
         <button onClick={() => setTab('profile')} className={`px-4 py-2 rounded-xl text-sm font-semibold transition-all ${tab === 'profile' ? 'bg-mint-500 text-navy-950 shadow-lg shadow-mint-500/20' : 'bg-navy-900 text-slate-300 border border-navy-800 hover:border-mint-500/30'}`}>Edit Profile</button>
@@ -156,6 +195,32 @@ export default function Profile() {
             <label className="block text-sm font-medium text-slate-300 mb-1">Email</label>
             <input type="email" value={form.email} onChange={e => setForm({...form, email: e.target.value})}
               className="w-full px-4 py-3 bg-navy-950 border border-navy-700 text-slate-100 rounded-xl focus:outline-none focus:ring-2 focus:ring-mint-500" />
+          </div>
+          <div className="p-3.5 bg-navy-950 border border-navy-800 rounded-xl space-y-2.5">
+            <label className="flex items-start gap-2.5 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={Boolean(form.whatsappConsent)}
+                onChange={e => setForm({ ...form, whatsappConsent: e.target.checked })}
+                className="mt-0.5 rounded border-navy-600 text-mint-500 focus:ring-mint-500"
+              />
+              <div>
+                <span className="text-sm font-semibold text-slate-200 block">WhatsApp Notifications Opt-In</span>
+                <span className="text-xs text-slate-400">Receive product request approvals and Khata account updates via official WhatsApp Business messages.</span>
+              </div>
+            </label>
+            {form.whatsappConsent && (
+              <div>
+                <label className="block text-xs font-medium text-slate-400 mb-1">WhatsApp Mobile Number (10 digits)</label>
+                <input
+                  type="tel"
+                  value={form.whatsappNumber}
+                  onChange={e => setForm({ ...form, whatsappNumber: e.target.value })}
+                  placeholder="9876543210"
+                  className="w-full px-3 py-2 bg-navy-900 border border-navy-700 text-slate-100 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-mint-500"
+                />
+              </div>
+            )}
           </div>
           <div className="grid grid-cols-2 gap-3">
             <input type="text" value={form.address.street} onChange={e => setForm({...form, address: {...form.address, street: e.target.value}})}

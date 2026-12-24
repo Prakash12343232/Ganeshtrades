@@ -16,7 +16,7 @@ export default function AdminStaff() {
   const [staff, setStaff] = useState([]);
   const [staffLoading, setStaffLoading] = useState(true);
   const [showCreateStaff, setShowCreateStaff] = useState(false);
-  const [staffForm, setStaffForm] = useState({ name: '', mobile: '', email: '', password: '', category: 'delivery', engagementType: 'internal', employeeId: '', designation: '', notes: '' });
+  const [staffForm, setStaffForm] = useState({ name: '', mobile: '', email: '', password: '', category: 'delivery', engagementType: 'internal', partnerOrgId: '', employeeId: '', designation: '', notes: '' });
   const [staffSubmitting, setStaffSubmitting] = useState(false);
 
   // Partners state
@@ -41,10 +41,18 @@ export default function AdminStaff() {
     e.preventDefault();
     setStaffSubmitting(true);
     try {
-      await createStaff(staffForm);
+      await createStaff({
+        ...staffForm,
+        name: staffForm.name.trim(),
+        mobile: staffForm.mobile.trim(),
+        email: staffForm.email.trim(),
+        employeeId: staffForm.employeeId.trim(),
+        designation: staffForm.designation.trim(),
+        notes: staffForm.notes.trim()
+      });
       toast.success('Staff member created!');
       setShowCreateStaff(false);
-      setStaffForm({ name: '', mobile: '', email: '', password: '', category: 'delivery', engagementType: 'internal', employeeId: '', designation: '', notes: '' });
+      setStaffForm({ name: '', mobile: '', email: '', password: '', category: 'delivery', engagementType: 'internal', partnerOrgId: '', employeeId: '', designation: '', notes: '' });
       loadStaff();
     } catch (err) {
       toast.error(err.response?.data?.message || 'Failed to create staff');
@@ -137,9 +145,10 @@ export default function AdminStaff() {
                       className="w-full bg-navy-800 border border-navy-600 rounded-xl px-3 py-2 text-sm text-white focus:outline-none focus:border-purple-500" placeholder="Rider / Worker name" />
                   </div>
                   <div>
-                    <label className="text-xs text-slate-400 mb-1 block">Mobile</label>
-                    <input value={staffForm.mobile} onChange={e => setStaffForm(p => ({ ...p, mobile: e.target.value }))}
+                    <label className="text-xs text-slate-400 mb-1 block">Mobile *</label>
+                    <input required type="tel" inputMode="numeric" value={staffForm.mobile} onChange={e => setStaffForm(p => ({ ...p, mobile: e.target.value }))}
                       className="w-full bg-navy-800 border border-navy-600 rounded-xl px-3 py-2 text-sm text-white focus:outline-none focus:border-purple-500" placeholder="9876543210" />
+                    <p className="text-[11px] text-slate-500 mt-1">Staff isi mobile number se login karega.</p>
                   </div>
                   <div>
                     <label className="text-xs text-slate-400 mb-1 block">Email</label>
@@ -148,7 +157,7 @@ export default function AdminStaff() {
                   </div>
                   <div>
                     <label className="text-xs text-slate-400 mb-1 block">Password *</label>
-                    <input required type="password" value={staffForm.password} onChange={e => setStaffForm(p => ({ ...p, password: e.target.value }))}
+                    <input required type="password" minLength={8} value={staffForm.password} onChange={e => setStaffForm(p => ({ ...p, password: e.target.value }))}
                       className="w-full bg-navy-800 border border-navy-600 rounded-xl px-3 py-2 text-sm text-white focus:outline-none focus:border-purple-500" placeholder="Min 8 chars" />
                   </div>
                   <div>
@@ -168,6 +177,21 @@ export default function AdminStaff() {
                       <option value="external">External</option>
                     </select>
                   </div>
+                  {staffForm.engagementType === 'external' && (
+                    <div className="col-span-2">
+                      <label className="text-xs text-slate-400 mb-1 block">Delivery Partner *</label>
+                      <select required value={staffForm.partnerOrgId} onChange={e => setStaffForm(p => ({ ...p, partnerOrgId: e.target.value }))}
+                        className="w-full bg-navy-800 border border-navy-600 rounded-xl px-3 py-2 text-sm text-white focus:outline-none focus:border-purple-500">
+                        <option value="">Select delivery partner</option>
+                        {partners.filter(p => p.isActive).map(p => (
+                          <option key={p._id} value={p._id}>{p.name}</option>
+                        ))}
+                      </select>
+                      {partners.filter(p => p.isActive).length === 0 && (
+                        <p className="text-[11px] text-amber-400 mt-1">No active delivery partner yet. Add one in the Delivery Partners tab first.</p>
+                      )}
+                    </div>
+                  )}
                   <div>
                     <label className="text-xs text-slate-400 mb-1 block">Employee ID</label>
                     <input value={staffForm.employeeId} onChange={e => setStaffForm(p => ({ ...p, employeeId: e.target.value }))}

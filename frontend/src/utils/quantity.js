@@ -29,12 +29,30 @@ export function formatWeight(grams) {
   return `${Math.round(num)} g`;
 }
 
+export function isWholesaleCustomer(user) {
+  return Boolean(user?.customerType && user.customerType !== 'public');
+}
+
+export function getEffectiveUnitPrice(product, user) {
+  if (product?.wholesalePrice && isWholesaleCustomer(user)) {
+    return Number(product.wholesalePrice);
+  }
+  return Number(product?.price ?? 0);
+}
+
 export function getLooseRate(product, user) {
-  if (product?.wholesalePrice && user?.customerType && user.customerType !== 'public') {
+  if (product?.wholesalePrice && isWholesaleCustomer(user)) {
     return Number(product.wholesalePrice);
   }
   const rate = product?.pricePerKg != null ? product.pricePerKg : product?.price;
   return Number(rate);
+}
+
+export function getDisplayRate(product, user) {
+  if (product?.allowLooseSelling) {
+    return getLooseRate(product, user);
+  }
+  return getEffectiveUnitPrice(product, user);
 }
 
 export function orderItemQuantityLabel(item) {

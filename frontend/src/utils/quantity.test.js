@@ -2,7 +2,10 @@ import { describe, expect, it } from 'vitest';
 import {
   calculateLoosePrice,
   formatWeight,
+  getDisplayRate,
+  getEffectiveUnitPrice,
   getLooseRate,
+  isWholesaleCustomer,
   orderItemLineTotal,
   orderItemPriceLabel,
   orderItemQuantityLabel,
@@ -31,11 +34,39 @@ describe('quantity helpers', () => {
     expect(formatWeight(0)).toBe('0 g');
   });
 
+  it('identifies wholesale customers accurately', () => {
+    expect(isWholesaleCustomer(null)).toBe(false);
+    expect(isWholesaleCustomer({ customerType: 'public' })).toBe(false);
+    expect(isWholesaleCustomer({ customerType: 'hotel' })).toBe(true);
+    expect(isWholesaleCustomer({ customerType: 'pg_hostel' })).toBe(true);
+  });
+
+  it('computes effective unit prices for fixed-pack products across customer types', () => {
+    const fixedProduct = { price: 150, wholesalePrice: 120, allowLooseSelling: false };
+    expect(getEffectiveUnitPrice(fixedProduct, null)).toBe(150);
+    expect(getEffectiveUnitPrice(fixedProduct, { customerType: 'public' })).toBe(150);
+    expect(getEffectiveUnitPrice(fixedProduct, { customerType: 'hotel' })).toBe(120);
+    expect(getEffectiveUnitPrice(fixedProduct, { customerType: 'pg_hostel' })).toBe(120);
+
+    const noWholesale = { price: 150, allowLooseSelling: false };
+    expect(getEffectiveUnitPrice(noWholesale, { customerType: 'hotel' })).toBe(150);
+  });
+
   it('uses the wholesale per-kg rate for non-public customers', () => {
     const product = { price: 120, pricePerKg: 110, wholesalePrice: 95 };
     expect(getLooseRate(product, null)).toBe(110);
     expect(getLooseRate(product, { customerType: 'public' })).toBe(110);
-    expect(getLooseRate(product, { customerType: 'wholesale' })).toBe(95);
+    expect(getLooseRate(product, { customerType: 'hotel' })).toBe(95);
+    expect(getLooseRate(product, { customerType: 'pg_hostel' })).toBe(95);
+  });
+
+  it('returns the display rate for fixed and loose products', () => {
+    const fixed = { price: 200, wholesalePrice: 170, allowLooseSelling: false };
+    const loose = { price: 120, pricePerKg: 110, wholesalePrice: 95, allowLooseSelling: true };
+    expect(getDisplayRate(fixed, { customerType: 'public' })).toBe(200);
+    expect(getDisplayRate(fixed, { customerType: 'hotel' })).toBe(170);
+    expect(getDisplayRate(loose, { customerType: 'public' })).toBe(110);
+    expect(getDisplayRate(loose, { customerType: 'pg_hostel' })).toBe(95);
   });
 
   it('labels and totals loose order items', () => {

@@ -10,7 +10,7 @@ const StaffProfile = require('../models/StaffProfile');
 const DeliveryPartner = require('../models/DeliveryPartner');
 const { protect, authorize } = require('../middleware/auth');
 const { createAuditLog } = require('../utils/auditLogger');
-const { parsePagination } = require('../utils/security');
+const { parsePagination, normalizeMobile } = require('../utils/security');
 const { clientErrorMessage } = require('../utils/errors');
 
 // All staff routes require authentication and admin or manager role
@@ -38,25 +38,33 @@ router.post('/', async (req, res) => {
       // Managers can only create staff
     }
 
+    const rawMobile = typeof mobile === 'string' ? mobile.trim() : '';
+    const normMobile = rawMobile ? normalizeMobile(rawMobile) : null;
+    const normEmail = typeof email === 'string' ? email.trim().toLowerCase() : '';
+
     if (!name || !password) {
       return res.status(400).json({ success: false, message: 'Name and password are required' });
-    }
-    if (!mobile && !email) {
-      return res.status(400).json({ success: false, message: 'Mobile or email is required' });
     }
     if (password.length < 8) {
       return res.status(400).json({ success: false, message: 'Password must be at least 8 characters' });
     }
+    if (!rawMobile) {
+      return res.status(400).json({ success: false, message: 'Mobile number is required so the staff member can sign in' });
+    }
+    if (!normMobile) {
+      return res.status(400).json({ success: false, message: 'Please enter a valid 10-digit Indian mobile number' });
+    }
 
-    // Check for duplicate mobile/email
-    const mobileQuery = mobile ? { mobile } : null;
-    const emailQuery = email ? { email: email.toLowerCase() } : null;
-    const orQuery = [mobileQuery, emailQuery].filter(Boolean);
-    if (orQuery.length > 0) {
-      const existing = await User.findOne({ $or: orQuery });
-      if (existing) {
-        return res.status(400).json({ success: false, message: 'A user with this mobile or email already exists' });
-      }
+    // Check for duplicate mobile/email (normalized, so +91/0 prefixes match)
+    const orQuery = [{ mobile: normMobile }];
+    if (normEmail) orQuery.push({ email: normEmail });
+    const existing = await User.findOne({ $or: orQuery });
+    if (existing) {
+      const conflict = existing.mobile === normMobile ? 'mobile number' : 'email';
+      return res.status(400).json({
+        success: false,
+        message: `This ${conflict} is already registered (${existing.role} account). Please use a different ${conflict} for staff.`
+      });
     }
 
     // External workers must be attached to an active partner organisation;
@@ -79,27 +87,34 @@ router.post('/', async (req, res) => {
       role: 'staff',
       isActive: true,
       authProvider: 'local',
-      password
+      password,
+      mobile: normMobile
     };
-    if (mobile) userDoc.mobile = mobile;
-    if (email) userDoc.email = email.toLowerCase();
+    if (normEmail) userDoc.email = normEmail;
 
     const user = new User(userDoc);
     await user.save();
 
 
-    // Create StaffProfile
-    const profile = await StaffProfile.create({
-      user: user._id,
-      category: category || 'delivery',
-      engagementType: engagementType || 'internal',
-      partnerOrg: (engagementType === 'external' && partnerOrgId) ? partnerOrgId : null,
-      employeeId,
-      designation,
-      joiningDate: joiningDate ? new Date(joiningDate) : undefined,
-      notes,
-      createdBy: req.user._id
-    });
+    // Create StaffProfile. If this fails, remove the orphaned user so the
+    // mobile number can be reused and login never points at a profile-less staff.
+    let profile;
+    try {
+      profile = await StaffProfile.create({
+        user: user._id,
+        category: category || 'delivery',
+        engagementType: engagementType || 'internal',
+        partnerOrg: (engagementType === 'external' && partnerOrgId) ? partnerOrgId : null,
+        employeeId,
+        designation,
+        joiningDate: joiningDate ? new Date(joiningDate) : undefined,
+        notes,
+        createdBy: req.user._id
+      });
+    } catch (profileError) {
+      await User.findByIdAndDelete(user._id).catch(() => {});
+      throw profileError;
+    }
 
     await createAuditLog(req.user._id, 'staff_create', 'staff_profile', profile._id, { userId: user._id, category, engagementType }, req);
 
@@ -112,6 +127,12 @@ router.post('/', async (req, res) => {
     });
   } catch (error) {
     console.error('❌ staff POST error:', error);
+    if (error?.code === 11000) {
+      return res.status(400).json({
+        success: false,
+        message: 'This mobile number or email is already registered. Please use different details for staff.'
+      });
+    }
     res.status(400).json({ success: false, message: clientErrorMessage(error) });
   }
 });

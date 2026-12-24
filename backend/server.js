@@ -43,6 +43,12 @@ const aiRoutes = require('./routes/ai');
 // Phase 1: workforce management
 const staffRoutes = require('./routes/staff');
 const workerRoutes = require('./routes/worker');
+// Phase 2: Khata lock/unlock, customer product requests, AI supplier bill scanner
+const khataRoutes = require('./routes/khata');
+const productRequestRoutes = require('./routes/productRequests');
+const supplierBillRoutes = require('./routes/supplierBills');
+// GRAHAK AI: read-only 100-persona customer simulation module
+const grahakRoutes = require('./routes/grahak');
 
 const app = express();
 app.set('trust proxy', 1);
@@ -86,40 +92,10 @@ if (fs.existsSync(frontendDist)) {
   }));
 }
 
+const { getAllowedOrigins, isOriginAllowed } = require('./utils/origin');
+
 // CORS — Build allowed origins list
-const allowedOrigins = [
-  'https://ganeshtrades.vercel.app' // Explicitly allow production Vercel frontend
-];
-
-// Add configured frontend URL(s) — supports comma-separated list
-if (process.env.FRONTEND_URL) {
-  process.env.FRONTEND_URL.split(',').forEach(url => {
-    const trimmed = url.trim().replace(/\/+$/, ''); // remove trailing slashes
-    if (trimmed && !allowedOrigins.includes(trimmed)) allowedOrigins.push(trimmed);
-  });
-}
-
-// Render automatically sets RENDER_EXTERNAL_URL — add it as an allowed origin
-if (process.env.RENDER_EXTERNAL_URL) {
-  const renderUrl = process.env.RENDER_EXTERNAL_URL.trim().replace(/\/+$/, '');
-  if (renderUrl && !allowedOrigins.includes(renderUrl)) {
-    allowedOrigins.push(renderUrl);
-  }
-}
-
-// Vercel automatically sets VERCEL_URL — add it as an allowed origin
-if (process.env.VERCEL_URL) {
-  const vercelUrl = process.env.VERCEL_URL.trim().replace(/\/+$/, '');
-  const formattedUrl = vercelUrl.startsWith('http') ? vercelUrl : `https://${vercelUrl}`;
-  if (!allowedOrigins.includes(formattedUrl)) allowedOrigins.push(formattedUrl);
-}
-
-// Allow localhost origins only in development
-if (process.env.NODE_ENV !== 'production') {
-  ['http://localhost:5173', 'http://localhost:5000', 'http://127.0.0.1:5173', 'http://127.0.0.1:5000', 'http://localhost:3000'].forEach(url => {
-    if (!allowedOrigins.includes(url)) allowedOrigins.push(url);
-  });
-}
+const allowedOrigins = getAllowedOrigins();
 
 console.log('🔒 CORS allowed origins:', allowedOrigins);
 
@@ -128,27 +104,7 @@ app.use(cors({
   origin(origin, callback) {
     // Allow requests with no origin (same-origin GET, server-to-server, curl, mobile apps)
     if (!origin) return callback(null, true);
-    // Check explicit allowlist
-    if (allowedOrigins.includes(origin)) return callback(null, true);
-    // Non-production: allow local dev and Google OAuth helper origins
-    if (process.env.NODE_ENV !== 'production') {
-      if (
-        origin.endsWith('.run.app') ||
-        origin.endsWith('.google.com') ||
-        origin.includes('localhost') ||
-        origin.includes('127.0.0.1')
-      ) {
-        return callback(null, true);
-      }
-    }
-    // Production: optional extra allowlist (comma-separated), e.g. Vercel preview URLs
-    const extraOrigins = (process.env.CORS_EXTRA_ORIGINS || '')
-      .split(',')
-      .map((u) => u.trim().replace(/\/+$/, ''))
-      .filter(Boolean);
-    if (extraOrigins.includes(origin)) {
-      return callback(null, true);
-    }
+    if (isOriginAllowed(origin)) return callback(null, true);
     console.warn(`⛔ CORS rejected origin: ${origin}`);
     return callback(null, false); // Reject cleanly without raising a 500 error in the backend
   },
@@ -231,6 +187,12 @@ app.use('/api/ai', aiRoutes);
 // Phase 1: workforce management
 app.use('/api/staff', staffRoutes);
 app.use('/api/worker', workerRoutes);
+// Phase 2: Khata lock/unlock, customer product requests, AI supplier bill scanner
+app.use('/api/khata', khataRoutes);
+app.use('/api/product-requests', productRequestRoutes);
+app.use('/api/supplier-bills', supplierBillRoutes);
+// GRAHAK AI: admin-only read-only customer simulation API
+app.use('/api/grahak', grahakRoutes);
 
 // Health check
 app.get('/api/health', (req, res) => {

@@ -161,22 +161,22 @@ export default function Register() {
             alt="Ganesh Trades Logo"
             className="w-20 h-20 object-contain mx-auto mb-3 drop-shadow-[0_10px_25px_rgba(52,211,153,0.3)] hover:scale-105 transition-transform"
           />
-          <h1 className="text-2xl font-extrabold text-white tracking-tight">Create Account</h1>
-          <p className="text-mint-300/80 mt-1 text-sm">Join Ganesh Trades</p>
+          <h1 className="text-2xl font-extrabold text-slate-900 dark:text-white tracking-tight">Create Account</h1>
+          <p className="text-mint-600 dark:text-mint-300 mt-1 text-sm font-medium">Join Ganesh Trades</p>
         </div>
 
         <div className="bg-navy-900/90 backdrop-blur-xl rounded-3xl p-6 border border-navy-700/80 space-y-4 shadow-2xl relative overflow-hidden">
           
           {/* Quick Sign-Up: Continue with Google */}
           <div className="space-y-2">
-            <label className="block text-xs font-semibold uppercase tracking-wider text-slate-400 text-center">
+            <label className="block text-xs font-semibold uppercase tracking-wider text-slate-600 dark:text-slate-300 text-center">
               Quick Sign-Up
             </label>
             <GoogleSignInButton onSuccess={handleGoogleSuccess} text="Sign up with Google" />
-            <p className="text-[10px] text-center text-slate-500">
+            <p className="text-[11px] text-center text-slate-600 dark:text-slate-400">
               By continuing with Google, you agree to our{' '}
-              <Link to="/terms" className="text-mint-400 font-semibold hover:underline">Terms of Service</Link> and{' '}
-              <Link to="/privacy-policy" className="text-mint-400 font-semibold hover:underline">Privacy Policy</Link>.
+              <Link to="/terms" className="text-mint-600 dark:text-mint-400 font-semibold hover:underline">Terms of Service</Link> and{' '}
+              <Link to="/privacy-policy" className="text-mint-600 dark:text-mint-400 font-semibold hover:underline">Privacy Policy</Link>.
             </p>
           </div>
 
@@ -186,7 +186,7 @@ export default function Register() {
               <div className="w-full border-t border-navy-700/80"></div>
             </div>
             <div className="relative flex justify-center text-xs uppercase">
-              <span className="bg-navy-900 px-3 text-slate-400 font-medium">Or register with mobile & password</span>
+              <span className="bg-navy-900 px-3 text-slate-600 dark:text-slate-300 font-medium">Or register with mobile &amp; password</span>
             </div>
           </div>
 

@@ -17,7 +17,8 @@ vi.mock('react-router-dom', () => ({
 }));
 
 vi.mock('../../services/api', () => ({
-  getProducts: vi.fn()
+  getProducts: vi.fn(),
+  createProductRequest: vi.fn()
 }));
 
 vi.mock('react-hot-toast', () => ({
@@ -190,7 +191,7 @@ describe('Products catalog page', () => {
     const cards = await screen.findAllByTestId('product-card');
     const inStockCard = within(cards[0]).getByRole('button');
     fireEvent.click(inStockCard);
-    expect(cartMocks.addToCart).toHaveBeenCalledWith(expect.objectContaining({ _id: 'p1' }));
+    expect(cartMocks.addToCart).toHaveBeenCalledWith(expect.objectContaining({ _id: 'p1' }), 1, { user: null });
     expect(screen.getByText('Out of Stock')).toBeInTheDocument();
     expect(within(cards[1]).getByRole('button')).toBeDisabled();
   });

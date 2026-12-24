@@ -50,6 +50,7 @@ vi.mock('./pages/customer/Cart', () => ({ __esModule: true, default: marker('Car
 vi.mock('./pages/customer/MyOrders', () => ({ __esModule: true, default: marker('MyOrders') }));
 vi.mock('./pages/customer/OrderDetail', () => ({ __esModule: true, default: marker('OrderDetail') }));
 vi.mock('./pages/customer/Profile', () => ({ __esModule: true, default: marker('Profile') }));
+vi.mock('./pages/customer/MyProductRequests', () => ({ __esModule: true, default: marker('MyProductRequests') }));
 
 vi.mock('./pages/admin/Dashboard', () => ({ __esModule: true, default: marker('Dashboard') }));
 vi.mock('./pages/admin/AdminOrders', () => ({ __esModule: true, default: marker('AdminOrders') }));
@@ -67,6 +68,9 @@ vi.mock('./pages/admin/AdminBackups', () => ({ __esModule: true, default: marker
 vi.mock('./pages/admin/AdminCoverage', () => ({ __esModule: true, default: marker('AdminCoverage') }));
 vi.mock('./pages/admin/AdminReviews', () => ({ __esModule: true, default: marker('AdminReviews') }));
 vi.mock('./pages/admin/AdminNotifications', () => ({ __esModule: true, default: marker('AdminNotifications') }));
+vi.mock('./pages/admin/AdminStaff', () => ({ __esModule: true, default: marker('AdminStaff') }));
+vi.mock('./pages/admin/AdminBillScanner', () => ({ __esModule: true, default: marker('AdminBillScanner') }));
+vi.mock('./pages/admin/AdminProductRequests', () => ({ __esModule: true, default: marker('AdminProductRequests') }));
 
 vi.mock('./pages/manager/ManagerDashboard', () => ({ __esModule: true, default: marker('ManagerDashboard') }));
 
@@ -169,5 +173,23 @@ describe('App routing and protected routes', () => {
     renderAt('/admin/backups');
     expect(await screen.findByTestId('route:Dashboard')).toBeInTheDocument();
     expect(screen.queryByTestId('route:AdminBackups')).not.toBeInTheDocument();
+  });
+
+  it('protects /product-requests for customers and exposes /admin/bill-scanner & /admin/product-requests to admin/manager', async () => {
+    authState.user = null;
+    authState.loading = false;
+    renderAt('/product-requests');
+    expect(await screen.findByTestId('route:Login')).toBeInTheDocument();
+
+    authState.user = { role: 'customer' };
+    renderAt('/product-requests');
+    expect(await screen.findByTestId('route:MyProductRequests')).toBeInTheDocument();
+
+    authState.user = { role: 'admin' };
+    renderAt('/admin/bill-scanner');
+    expect(await screen.findByTestId('route:AdminBillScanner')).toBeInTheDocument();
+
+    renderAt('/admin/product-requests');
+    expect(await screen.findByTestId('route:AdminProductRequests')).toBeInTheDocument();
   });
 });

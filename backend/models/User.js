@@ -68,6 +68,17 @@ const userSchema = new mongoose.Schema({
   pendingAmount: { type: Number, default: 0 },
   creditLimit: { type: Number, default: 0 },
   creditBalance: { type: Number, default: 0 },
+  khataLocked: { type: Boolean, default: false },
+  khataLockReason: { type: String, trim: true, maxlength: 500, default: '' },
+  khataLockedAt: Date,
+  khataLockedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
+  khataUnlockedAt: Date,
+  khataUnlockedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
+  whatsappConsent: { type: Boolean, default: false },
+  whatsappNumber: {
+    type: String,
+    match: [/^[6-9]\d{9}$/, 'Please enter a valid 10-digit Indian mobile number']
+  },
   loginAttempts: { type: Number, default: 0 },
   lockUntil: { type: Date },
   isEmailVerified: { type: Boolean, default: false },
@@ -82,6 +93,7 @@ const userSchema = new mongoose.Schema({
 userSchema.index({ role: 1, isActive: 1 });
 userSchema.index({ customerType: 1, createdAt: -1 });
 userSchema.index({ pendingAmount: -1 });
+userSchema.index({ role: 1, khataLocked: 1 });
 
 // Hash password before saving
 userSchema.pre('save', async function(next) {

@@ -22,6 +22,20 @@ const PRODUCT_FIELDS = [
   'allowLooseSelling', 'pricePerKg', 'minOrderQtyGrams', 'stockGrams'
 ];
 
+function canViewWholesalePrice(user) {
+  if (!user) return false;
+  if (['admin', 'manager', 'staff'].includes(user.role)) return true;
+  return Boolean(user.customerType && user.customerType !== 'public');
+}
+
+function serializeProduct(doc, user) {
+  const obj = typeof doc?.toObject === 'function' ? doc.toObject() : { ...doc };
+  if (!canViewWholesalePrice(user)) {
+    delete obj.wholesalePrice;
+  }
+  return obj;
+}
+
 exports.getProducts = async (req, res) => {
   try {
     const { category, search, minPrice, maxPrice, minRating, availability, status, sort = '-createdAt', page = 1, limit = 20 } = req.query;
@@ -94,7 +108,7 @@ exports.getProducts = async (req, res) => {
 
     res.json({
       success: true,
-      data: products,
+      data: products.map(p => serializeProduct(p, req.user)),
       pagination: {
         total,
         page: paging.page,
@@ -112,7 +126,7 @@ exports.getFeaturedProducts = async (req, res) => {
     const products = await Product.find({ isFeatured: true, status: 'active' })
       .sort('-createdAt')
       .limit(12);
-    res.json({ success: true, data: products });
+    res.json({ success: true, data: products.map(p => serializeProduct(p, req.user)) });
   } catch (error) {
     console.error('❌ productController error:', error);
     res.status(500).json({ success: false, message: clientErrorMessage(error) });
@@ -209,7 +223,7 @@ exports.getProductById = async (req, res) => {
     if (!product) {
       return res.status(404).json({ success: false, message: 'Product not found' });
     }
-    res.json({ success: true, data: product });
+    res.json({ success: true, data: serializeProduct(product, req.user) });
   } catch (error) {
     console.error('❌ productController error:', error);
     res.status(500).json({ success: false, message: clientErrorMessage(error) });

@@ -2,10 +2,11 @@ import { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import { getFeaturedProducts, getProducts, getCategories } from '../../services/api';
 import { useCart } from '../../context/CartContext';
+import { useAuth } from '../../context/AuthContext';
 import { FiShoppingCart, FiStar, FiArrowRight, FiTruck, FiShield, FiClock, FiAward } from 'react-icons/fi';
 import ProductImage from '../../components/common/ProductImage';
 import LooseOrderControl from '../../components/common/LooseOrderControl';
-import { formatWeight } from '../../utils/quantity';
+import { formatWeight, getDisplayRate, isWholesaleCustomer } from '../../utils/quantity';
 
 const CATEGORY_LABELS = {
   rice_grains: '🍚 Rice & Grains', dal_pulses: '🫘 Dal & Pulses', spices: '🌶️ Spices',
@@ -19,6 +20,7 @@ export default function Home() {
   const [featuredProducts, setFeaturedProducts] = useState([]);
   const [categories, setCategories] = useState([]);
   const { addToCart } = useCart();
+  const { user } = useAuth();
 
   useEffect(() => {
     getFeaturedProducts()
@@ -44,11 +46,11 @@ export default function Home() {
               <span className="text-amber-400">⚡</span> Fresh Groceries Delivered
             </div>
             <h1 className="text-3xl sm:text-4xl md:text-5xl font-extrabold tracking-tight leading-[1.15]">
-              <span className="hero-title-main text-slate-900 dark:text-white">Quality Groceries</span><br />
+              <span className="hero-title-main text-slate-900 dark:text-white">Ganesh Trades — Quality Groceries</span><br />
               <span className="hero-title-accent text-mint-600 dark:text-mint-400">Delivered to You</span>
             </h1>
             <p className="hero-subtext text-slate-600 dark:text-slate-300 text-sm sm:text-base leading-relaxed max-w-lg font-medium">
-              Your trusted grocery and wholesale shop. Quality products at best prices for homes, hotels &amp; PGs.
+              Ganesh Trades is your trusted grocery and wholesale shop. Quality rice, pulses, spices, oil, and bulk essentials at best prices for homes, hotels &amp; PGs.
             </p>
             <div className="flex flex-wrap items-center gap-3 pt-2">
               <Link to="/products" className="inline-flex items-center gap-2 px-6 py-3.5 bg-mint-500 hover:bg-mint-400 text-navy-950 font-bold rounded-xl transition-all shadow-lg shadow-mint-500/25 active:scale-95">
@@ -132,7 +134,8 @@ export default function Home() {
               const lowStock = isLoose
                 ? Number(product.stockGrams) <= Number(product.minOrderQtyGrams || 0)
                 : product.stock <= product.minStock;
-              const rate = isLoose ? (product.pricePerKg ?? product.price) : product.price;
+              const isWholesale = Boolean(product.wholesalePrice && isWholesaleCustomer(user));
+              const rate = getDisplayRate(product, user);
               return (
                 <div key={product._id} className="product-card bg-white dark:bg-navy-900 rounded-2xl border border-slate-200 dark:border-navy-800/80 overflow-hidden shadow-sm hover:shadow-xl hover:border-mint-500/40 hover:shadow-mint-500/10 transition-all group relative flex flex-col justify-between">
                   {product.isFeatured && (
@@ -174,9 +177,14 @@ export default function Home() {
                         <div>
                           <span className="text-lg font-bold text-mint-600 dark:text-mint-400">₹{rate}</span>
                           <span className="text-xs text-slate-500 dark:text-slate-400 ml-1">/{isLoose ? 'kg' : product.unit}</span>
+                          {isWholesale && (
+                            <span className="ml-1.5 inline-block px-1.5 py-0.5 bg-mint-500/15 border border-mint-500/30 text-mint-600 dark:text-mint-300 text-[10px] font-bold rounded-full align-middle">
+                              Wholesale
+                            </span>
+                          )}
                         </div>
                         {!isLoose && (
-                          <button onClick={() => addToCart(product)}
+                          <button onClick={() => addToCart(product, 1, { user })}
                             className="p-2 bg-mint-500 text-navy-950 font-bold rounded-lg hover:bg-mint-400 transition-all disabled:opacity-40"
                             disabled={product.stock === 0}>
                             <FiShoppingCart className="w-4 h-4" />

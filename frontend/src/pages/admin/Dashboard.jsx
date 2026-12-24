@@ -82,6 +82,31 @@ export default function Dashboard() {
         ))}
       </div>
 
+      {/* Quick Operations Shortcuts */}
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+        <Link to="/admin/bill-scanner" className="bg-navy-900 border border-navy-800 hover:border-mint-500/40 rounded-2xl p-4 flex items-center justify-between transition-all group">
+          <div>
+            <p className="text-sm font-bold text-white group-hover:text-mint-400 transition-colors">AI Supplier Bill Scanner</p>
+            <p className="text-xs text-slate-400 mt-0.5">Scan invoices, match catalog &amp; update stock</p>
+          </div>
+          <FiArrowRight className="text-mint-400 w-5 h-5" />
+        </Link>
+        <Link to="/admin/product-requests" className="bg-navy-900 border border-navy-800 hover:border-mint-500/40 rounded-2xl p-4 flex items-center justify-between transition-all group">
+          <div>
+            <p className="text-sm font-bold text-white group-hover:text-mint-400 transition-colors">Customer Product Requests</p>
+            <p className="text-xs text-slate-400 mt-0.5">Review demand, approve ETA &amp; notify customers</p>
+          </div>
+          <FiArrowRight className="text-mint-400 w-5 h-5" />
+        </Link>
+        <Link to="/admin/credit" className="bg-navy-900 border border-navy-800 hover:border-mint-500/40 rounded-2xl p-4 flex items-center justify-between transition-all group">
+          <div>
+            <p className="text-sm font-bold text-white group-hover:text-mint-400 transition-colors">Customer Khata Control</p>
+            <p className="text-xs text-slate-400 mt-0.5">Manage credit balances, settlements &amp; lock/unlock</p>
+          </div>
+          <FiArrowRight className="text-mint-400 w-5 h-5" />
+        </Link>
+      </div>
+
       {/* Charts */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         {/* Revenue Chart */}

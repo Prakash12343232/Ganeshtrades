@@ -288,9 +288,20 @@ exports.createOrder = async (req, res) => {
 
     totalAmount = roundCurrency(totalAmount);
 
-    // Credit limit check BEFORE any writes
+    // Credit limit & Khata lock check BEFORE any writes
     if (finalPaymentMethod === 'credit') {
       const user = await User.findById(req.user._id);
+      if (!user) {
+        return res.status(404).json({ success: false, message: 'Customer account not found' });
+      }
+      if (user.khataLocked) {
+        const reasonText = user.khataLockReason ? ` Reason: ${user.khataLockReason}` : '';
+        return res.status(403).json({
+          success: false,
+          code: 'KHATA_LOCKED',
+          message: `Your Khata (credit) facility is currently locked.${reasonText} Please use Online Payment or Cash on Delivery.`
+        });
+      }
       if (user.creditLimit <= 0) {
         return res.status(400).json({ success: false, message: 'Credit facility not enabled for your account. Contact admin.' });
       }

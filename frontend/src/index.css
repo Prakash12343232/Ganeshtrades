@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
 
 @theme {
   --font-sans: 'Inter', system-ui, sans-serif;
@@ -461,6 +462,15 @@ html[class*="theme-"] h1, html[class*="theme-"] h2, html[class*="theme-"] h3,
 html[class*="theme-"] h4, html[class*="theme-"] h5, html[class*="theme-"] h6 { color: var(--theme-text); }
 html[class*="theme-"] .text-slate-900, html[class*="theme-"] .text-gray-900 { color: var(--theme-text) !important; }
 html.theme-midnight .bg-white, html.theme-midnight .bg-gray-50, html.theme-midnight .bg-slate-50 { background-color: var(--theme-surface) !important; }
+html.light[class*="theme-"] .text-slate-700,
+html.light[class*="theme-"] .text-slate-800 { color: var(--theme-text-secondary) !important; }
+html.light[class*="theme-"] .bg-slate-50 { background-color: var(--color-navy-850); }
+html.light[class*="theme-"] .bg-slate-100,
+html.light[class*="theme-"] .hover\:bg-slate-100:hover,
+html.light[class*="theme-"] .bg-slate-200,
+html.light[class*="theme-"] .hover\:bg-slate-200:hover { background-color: var(--color-navy-800); }
+html.light[class*="theme-"] .border-slate-200,
+html.light[class*="theme-"] .border-slate-300 { border-color: var(--theme-border); }
 html[class*="theme-"] ::selection { background: var(--theme-accent); color: var(--theme-text); }
 html[class*="theme-"] ::-webkit-scrollbar-track { background: var(--theme-bg); }
 html[class*="theme-"] ::-webkit-scrollbar-thumb { background: var(--theme-border); border-radius: 4px; }
@@ -473,6 +483,18 @@ html[class*="theme-"] .text-white { color: var(--theme-text); }
 html[class*="theme-"] .bg-mint-500.text-navy-950, html[class*="theme-"] .bg-mint-500.text-white,
 html[class*="theme-"] button.bg-mint-500, html[class*="theme-"] a.bg-mint-500,
 html[class*="theme-"] .bg-primary-500.text-white { color: var(--theme-on-primary) !important; }
+html:not(.light):not(.theme-fresh):not(.theme-royal):not(.theme-warm) button.bg-mint-500,
+html:not(.light):not(.theme-fresh):not(.theme-royal):not(.theme-warm) a.bg-mint-500,
+html:not(.light):not(.theme-fresh):not(.theme-royal):not(.theme-warm) .bg-mint-500.text-navy-950,
+html:not(.light):not(.theme-fresh):not(.theme-royal):not(.theme-warm) .bg-mint-500.text-white {
+  background-color: var(--theme-primary-strong);
+  color: var(--theme-on-primary) !important;
+}
+html:not(.light):not(.theme-fresh):not(.theme-royal):not(.theme-warm) button.bg-mint-500:hover:not(:disabled),
+html:not(.light):not(.theme-fresh):not(.theme-royal):not(.theme-warm) a.bg-mint-500:hover {
+  background-color: #6d28d9 !important;
+  color: #ffffff !important;
+}
 html[class*="theme-"] .header-container .text-white { color: var(--theme-text) !important; }
 html[class*="theme-"] .bg-rose-500.text-white, html[class*="theme-"] .bg-rose-600.text-white,
 html[class*="theme-"] .bg-red-500.text-white, html[class*="theme-"] .bg-emerald-500.text-white,
@@ -486,6 +508,10 @@ html[class*="theme-"] .shadow-xl, html[class*="theme-"] .shadow-2xl { --tw-shado
   color: var(--theme-primary); background: var(--theme-primary-soft);
   border: 1px solid color-mix(in srgb, var(--theme-primary) 22%, transparent);
   transition: transform 160ms ease, background-color 160ms ease, box-shadow 160ms ease;
+}
+html:not(.light):not(.theme-fresh):not(.theme-royal):not(.theme-warm) .theme-picker-trigger {
+  color: #ddd6fe;
+  border-color: rgba(196, 181, 253, 0.35);
 }
 .theme-picker-trigger:hover { background: color-mix(in srgb, var(--theme-primary) 18%, var(--theme-surface)); transform: translateY(-1px); }
 .theme-picker-trigger:focus-visible { outline: 3px solid color-mix(in srgb, var(--theme-primary) 45%, transparent); outline-offset: 2px; }
@@ -532,6 +558,10 @@ img, svg, video, canvas { max-width: 100%; }
 }
 
 .mobile-bottom-nav-item.is-active { color: var(--theme-primary); background: var(--theme-primary-soft); }
+html:not(.light):not(.theme-fresh):not(.theme-royal):not(.theme-warm) .mobile-bottom-nav-item.is-active {
+  color: #ddd6fe;
+  background: rgba(139, 92, 246, 0.22);
+}
 .mobile-bottom-nav-item:active { transform: scale(0.94); }
 .mobile-bottom-nav-item:focus-visible { outline: 2px solid var(--theme-primary); outline-offset: -2px; }
 .mobile-bottom-nav-icon { position: relative; display: grid; place-items: center; font-size: 1.28rem; }

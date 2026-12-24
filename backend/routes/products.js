@@ -1,6 +1,6 @@
 const express = require('express');
 const router = express.Router();
-const { protect, authorize } = require('../middleware/auth');
+const { protect, authorize, optionalAuth } = require('../middleware/auth');
 const upload = require('../middleware/upload');
 const {
   getProducts,
@@ -20,13 +20,13 @@ const {
 
 // @route   GET /api/products
 // @desc    Get all products (with filters + sorting)
-// @access  Public
-router.get('/', getProducts);
+// @access  Public (wholesalePrice only returned for authorized roles/business tiers)
+router.get('/', optionalAuth, getProducts);
 
 // @route   GET /api/products/featured
 // @desc    Get featured products
-// @access  Public
-router.get('/featured', getFeaturedProducts);
+// @access  Public (wholesalePrice only returned for authorized roles/business tiers)
+router.get('/featured', optionalAuth, getFeaturedProducts);
 
 // @route   GET /api/products/categories
 // @desc    Get product categories with counts
@@ -45,8 +45,8 @@ router.post('/bulk-images', protect, authorize('admin', 'manager'), upload.array
 
 // @route   GET /api/products/:id
 // @desc    Get single product
-// @access  Public
-router.get('/:id', getProductById);
+// @access  Public (wholesalePrice only returned for authorized roles/business tiers)
+router.get('/:id', optionalAuth, getProductById);
 
 // @route   POST /api/products
 // @desc    Create product

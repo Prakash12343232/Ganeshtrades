@@ -11,7 +11,9 @@ vi.mock('../../services/api', () => ({
   getUser: vi.fn(),
   updateUser: vi.fn(),
   getOrders: vi.fn(),
-  getCreditHistory: vi.fn()
+  getCreditHistory: vi.fn(),
+  lockCustomerKhata: vi.fn(),
+  unlockCustomerKhata: vi.fn()
 }));
 
 vi.mock('react-hot-toast', () => ({
@@ -19,7 +21,7 @@ vi.mock('react-hot-toast', () => ({
   default: { success: vi.fn(), error: vi.fn() }
 }));
 
-const { getUser, updateUser, getOrders, getCreditHistory } = await import('../../services/api');
+const { getUser, updateUser, getOrders, getCreditHistory, lockCustomerKhata } = await import('../../services/api');
 const AdminCustomerDetail = (await import('./AdminCustomerDetail.jsx')).default;
 
 const mockUser = {
@@ -96,6 +98,49 @@ describe('AdminCustomerDetail', () => {
     fireEvent.click(screen.getByText('Save Changes'));
     await waitFor(() => {
       expect(updateUser).toHaveBeenCalledWith('u1', expect.objectContaining({ name: 'Ravi K.' }));
+    });
+  });
+
+  it('opens Khata lock modal and submits lock reason', async () => {
+    lockCustomerKhata.mockResolvedValue({ data: { success: true } });
+    render(<AdminCustomerDetail />);
+    await screen.findByText('Ravi Kumar');
+
+    fireEvent.click(screen.getByRole('button', { name: /Lock Khata/i }));
+    fireEvent.change(screen.getByPlaceholderText(/Overdue balance beyond 30 days/i), {
+      target: { value: 'Overdue 60 days' }
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Confirm Lock/i }));
+
+    await waitFor(() => {
+      expect(lockCustomerKhata).toHaveBeenCalledWith('u1', { reason: 'Overdue 60 days' });
+    });
+  });
+
+  it('requires a valid unlock reason (3-500 chars) before unlocking Khata', async () => {
+    const { unlockCustomerKhata } = await import('../../services/api');
+    const toast = (await import('react-hot-toast')).default;
+    unlockCustomerKhata.mockResolvedValue({ data: { success: true } });
+    getUser.mockResolvedValue({
+      data: { data: { ...mockUser, khataLocked: true, khataLockReason: 'Overdue balance' } }
+    });
+
+    render(<AdminCustomerDetail />);
+    await screen.findByText('Ravi Kumar');
+
+    fireEvent.click(screen.getByRole('button', { name: /Unlock Khata/i }));
+    const reasonInput = await screen.findByPlaceholderText(/Partial payment settled/i);
+    expect(reasonInput).toBeRequired();
+
+    fireEvent.change(reasonInput, { target: { value: 'ab' } });
+    fireEvent.submit(reasonInput.closest('form'));
+    expect(unlockCustomerKhata).not.toHaveBeenCalled();
+    expect(toast.error).toHaveBeenCalledWith(expect.stringMatching(/3 to 500 characters/i));
+
+    fireEvent.change(reasonInput, { target: { value: 'Customer paid pending dues' } });
+    fireEvent.submit(reasonInput.closest('form'));
+    await waitFor(() => {
+      expect(unlockCustomerKhata).toHaveBeenCalledWith('u1', { reason: 'Customer paid pending dues' });
     });
   });
 });

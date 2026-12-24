@@ -19,8 +19,12 @@ services:
         value: 5000
       - key: FRONTEND_URL
         value: https://ganeshtrades.vercel.app,https://ganeshtrades1.onrender.com
-      - key: JWT_EXPIRE
-        value: 7d
+      - key: CORS_EXTRA_ORIGINS
+        sync: false
+      - key: JWT_ACCESS_EXPIRE
+        value: 15m
+      - key: JWT_REFRESH_DAYS
+        value: "30"
       - key: MONGODB_URI
         sync: false
       - key: JWT_SECRET
@@ -51,6 +55,58 @@ services:
         sync: false
       - key: ADMIN_GOOGLE_EMAIL
         sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: GOOGLE_CSE_API_KEY
+        sync: false
+      - key: GOOGLE_CSE_CX
+        sync: false
+      - key: CLOUDINARY_CLOUD_NAME
+        sync: false
+      - key: CLOUDINARY_API_KEY
+        sync: false
+      - key: CLOUDINARY_API_SECRET
+        sync: false
+      - key: RAZORPAY_KEY_SECRET
+        sync: false
+      - key: ALLOW_SIMULATED_PAYMENTS
+        value: "false"
+      - key: WHATSAPP_ACCESS_TOKEN
+        sync: false
+      - key: WHATSAPP_PHONE_NUMBER_ID
+        sync: false
+      - key: WHATSAPP_GRAPH_VERSION
+        value: v20.0
+      - key: WHATSAPP_TEMPLATE_LANG
+        value: en
+      - key: WHATSAPP_TEMPLATE_KHATA_LOCKED
+        sync: false
+      - key: WHATSAPP_TEMPLATE_KHATA_UNLOCKED
+        sync: false
+      - key: WHATSAPP_TEMPLATE_PRODUCT_REQUEST_APPROVED
+        sync: false
+      - key: WHATSAPP_TEMPLATE_PRODUCT_REQUEST_REJECTED
+        sync: false
+      - key: GRAHAK_AI_PROVIDER
+        value: openrouter
+      - key: OPENROUTER_API_KEY
+        sync: false
+      - key: OPENROUTER_MODEL
+        value: openrouter/free
+      - key: OPENROUTER_TIMEOUT_MS
+        value: "15000"
+      - key: OPENROUTER_MAX_RETRIES
+        value: "2"
+      - key: GRAHAK_SIMULATION_LIMIT
+        value: "100"
+      - key: GRAHAK_MAX_CONCURRENCY
+        value: "3"
+      - key: GRAHAK_REQUEST_TIMEOUT_MS
+        value: "10000"
+      - key: GRAHAK_READ_ONLY
+        value: "true"
+      - key: GRAHAK_ALLOWED_HOSTS
+        sync: false
 
 
   - type: web
@@ -71,6 +127,8 @@ services:
         value: production
       - key: PORT
         value: 5001
+      - key: ALLOWED_ORIGINS
+        sync: false
       - key: OTP_EXPIRY_SECONDS
         value: "300"
       - key: OTP_RESEND_COOLDOWN_SECONDS
@@ -85,11 +143,21 @@ services:
         sync: false
       - key: OTP_HASH_SECRET
         sync: false
+      - key: SMS_PROVIDER
+        sync: false
       - key: FAST2SMS_API_KEY
+        sync: false
+      - key: FAST2SMS_ROUTE
+        sync: false
+      - key: FAST2SMS_SENDER_ID
+        sync: false
+      - key: FAST2SMS_TEMPLATE_ID
         sync: false
       - key: TWILIO_ACCOUNT_SID
         sync: false
       - key: TWILIO_AUTH_TOKEN
         sync: false
       - key: TWILIO_PHONE_NUMBER
+        sync: false
+      - key: TWILIO_TEMPLATE_NAME
         sync: false

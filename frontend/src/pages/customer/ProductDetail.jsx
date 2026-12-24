@@ -7,7 +7,8 @@ import toast from 'react-hot-toast';
 import { FiShoppingCart, FiMinus, FiPlus, FiStar, FiThumbsUp, FiCheckCircle, FiShield, FiTag } from 'react-icons/fi';
 import ProductImage from '../../components/common/ProductImage';
 import LooseOrderControl from '../../components/common/LooseOrderControl';
-import { formatWeight } from '../../utils/quantity';
+import { formatWeight, getDisplayRate, isWholesaleCustomer } from '../../utils/quantity';
+import { applySeo, DEFAULT_IMAGE, SITE_URL } from '../../utils/seo';
 
 export default function ProductDetail() {
   const { id } = useParams();
@@ -54,6 +55,45 @@ export default function ProductDetail() {
       .finally(() => setLoading(false));
     fetchReviews(1).catch(() => {});
   }, [id, fetchReviews]);
+
+  useEffect(() => {
+    if (!product) return;
+    const isLooseProd = Boolean(product.allowLooseSelling);
+    const rate = isLooseProd ? (product.pricePerKg ?? product.price) : product.price;
+    const inStock = isLooseProd ? Number(product.stockGrams) > 0 : Number(product.stock) > 0;
+    const canonical = `${SITE_URL}/products/${product._id || id}`;
+    const rawImg = (product.images && product.images[0]) || product.image || '';
+    const ogImage = rawImg.startsWith('http') ? rawImg : DEFAULT_IMAGE;
+    const desc =
+      product.description?.trim() ||
+      `Buy ${product.name} online at Ganesh Trades for ₹${rate}/${isLooseProd ? 'kg' : product.unit || 'unit'}.`;
+
+    applySeo({
+      title: `${product.name} — Ganesh Trades`,
+      description: `${desc} Order online from Ganesh Trades.`,
+      canonical,
+      ogType: 'product',
+      image: ogImage,
+      jsonLd: {
+        '@context': 'https://schema.org',
+        '@type': 'Product',
+        name: product.name,
+        description: desc,
+        image: ogImage,
+        brand: {
+          '@type': 'Brand',
+          name: product.brand || 'Ganesh Trades',
+        },
+        offers: {
+          '@type': 'Offer',
+          url: canonical,
+          priceCurrency: 'INR',
+          price: Number(rate || 0),
+          availability: inStock ? 'https://schema.org/InStock' : 'https://schema.org/OutOfStock',
+        },
+      },
+    });
+  }, [product, id]);
 
   const fetchMyReview = useCallback(async () => {
     if (!user) {
@@ -164,7 +204,8 @@ export default function ProductDetail() {
   const lowOnStock = isLoose
     ? Number(product.stockGrams) <= Number(product.minOrderQtyGrams || 0)
     : product.stock <= product.minStock;
-  const displayRate = isLoose ? (product.pricePerKg ?? product.price) : product.price;
+  const isWholesale = Boolean(product.wholesalePrice && isWholesaleCustomer(user));
+  const displayRate = getDisplayRate(product, user);
 
   return (
     <div className="animate-fadeIn space-y-8">
@@ -232,13 +273,23 @@ export default function ProductDetail() {
 
               {/* Price Display */}
               <div className="mt-6 p-4 bg-navy-950/80 rounded-2xl border border-navy-800">
-                <div className="flex items-baseline gap-2">
+                <div className="flex items-baseline gap-2 flex-wrap">
                   <span className="text-3xl font-extrabold text-mint-400">₹{displayRate}</span>
                   <span className="text-slate-400 text-sm">/ {isLoose ? 'kg' : product.unit}</span>
+                  {isWholesale && (
+                    <span className="px-2 py-0.5 bg-mint-500/15 border border-mint-500/30 text-mint-300 text-xs font-bold rounded-full">
+                      Wholesale rate applied
+                    </span>
+                  )}
                 </div>
-                {product.wholesalePrice && (
+                {product.wholesalePrice && !isWholesale && (
                   <p className="text-xs font-semibold text-mint-300 mt-1">
                     🏷️ Wholesale Price: ₹{product.wholesalePrice} / {isLoose ? 'kg' : product.unit} for bulk buyers
+                  </p>
+                )}
+                {isWholesale && (
+                  <p className="text-xs text-slate-400 mt-1">
+                    Retail price: <span className="line-through">₹{isLoose ? (product.pricePerKg ?? product.price) : product.price}</span> / {isLoose ? 'kg' : product.unit}
                   </p>
                 )}
                 {isLoose && (
@@ -262,7 +313,7 @@ export default function ProductDetail() {
                   </div>
 
                   <button
-                    onClick={() => addToCart(product, quantity)}
+                    onClick={() => addToCart(product, quantity, { user })}
                     disabled={product.stock === 0}
                     className="flex-1 flex items-center justify-center gap-2 py-3.5 bg-mint-500 text-navy-950 rounded-xl font-extrabold hover:bg-mint-400 transition-all disabled:opacity-40 shadow-lg shadow-mint-500/20"
                     id="add-to-cart-btn"

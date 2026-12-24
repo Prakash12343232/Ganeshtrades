@@ -134,7 +134,14 @@ export default function AdminCustomers() {
                   <td className="py-3 px-4">{u.totalOrders}</td>
                   <td className="py-3 px-4 font-semibold">₹{u.totalSpent}</td>
                   <td className="py-3 px-4"><span className={u.pendingAmount > 0 ? 'text-red-600 font-semibold' : 'text-green-600'}>₹{u.pendingAmount}</span></td>
-                  <td className="py-3 px-4"><span className={`px-2 py-1 rounded-full text-xs font-medium ${u.isActive ? 'bg-green-100 text-green-700' : 'bg-red-100 text-red-700'}`}>{u.isActive ? 'Active' : 'Inactive'}</span></td>
+                  <td className="py-3 px-4">
+                    <div className="flex flex-wrap gap-1">
+                      <span className={`px-2 py-1 rounded-full text-xs font-medium ${u.isActive ? 'bg-green-100 text-green-700' : 'bg-red-100 text-red-700'}`}>{u.isActive ? 'Active' : 'Inactive'}</span>
+                      {u.role === 'customer' && u.khataLocked && (
+                        <span className="px-2 py-1 rounded-full text-xs font-medium bg-rose-100 text-rose-700">Khata Locked</span>
+                      )}
+                    </div>
+                  </td>
                   <td className="py-3 px-4">
                     <div className="flex items-center gap-1">
                       <Link to={`/admin/customers/${u._id}`} title="View details"

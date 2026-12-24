@@ -16,6 +16,7 @@ const { createAuditLog } = require('../utils/auditLogger');
 const connectDB = require('../config/db');
 const { pickFields, normalizeMobile, generateOTP, hashOTP, verifyOTP, validatePasswordStrength, sanitizeUserForResponse } = require('../utils/security');
 const { clientErrorMessage } = require('../utils/errors');
+const { isTrustedCookieRequest } = require('../utils/origin');
 const googleAuth = require('../utils/googleAuth');
 
 // Rate Limiters
@@ -42,6 +43,7 @@ const refreshLimiter = rateLimit({
   max: 60,
   standardHeaders: true,
   legacyHeaders: false,
+  validate: { xForwardedForHeader: false, trustProxy: false },
   message: { success: false, message: 'Too many session refresh attempts. Please sign in again.' }
 });
 
@@ -126,7 +128,26 @@ const recoverGoogleDuplicateUser = async (googleProfile) => {
 const getRefreshCookie = (req) => {
   const header = req.headers.cookie || '';
   const pair = header.split(';').map((part) => part.trim()).find((part) => part.startsWith(`${REFRESH_COOKIE}=`));
-  return pair ? decodeURIComponent(pair.slice(REFRESH_COOKIE.length + 1)) : null;
+  if (!pair) return null;
+  try {
+    return decodeURIComponent(pair.slice(REFRESH_COOKIE.length + 1));
+  } catch {
+    return null;
+  }
+};
+
+const isValidRefreshToken = (token) => (
+  typeof token === 'string' &&
+  token.length >= 16 &&
+  token.length <= 256 &&
+  /^[A-Za-z0-9_-]+$/.test(token)
+);
+
+const setNoStoreHeaders = (res) => {
+  res.set({
+    'Cache-Control': 'no-store, no-cache, must-revalidate, private',
+    'Pragma': 'no-cache'
+  });
 };
 
 // Generate a short-lived access JWT. Refresh state is held server-side.
@@ -165,7 +186,7 @@ const revokeUserSessions = (userId) => AuthSession.updateMany(
 
 const revokeRefreshCookie = async (req, res) => {
   const rawToken = getRefreshCookie(req);
-  if (rawToken) {
+  if (isValidRefreshToken(rawToken)) {
     await AuthSession.findOneAndUpdate(
       { tokenHash: hashRefreshToken(rawToken), revokedAt: null },
       { revokedAt: new Date() }
@@ -175,6 +196,7 @@ const revokeRefreshCookie = async (req, res) => {
 };
 
 const sendAuthResult = async (user, req, res, statusCode = 200, message = 'Login successful') => {
+  setNoStoreHeaders(res);
   const token = generateToken(user._id);
   await issueRefreshSession(user, req, res);
   const safeUser = sanitizeUserForResponse(user);
@@ -192,7 +214,15 @@ const sendAuthResult = async (user, req, res, statusCode = 200, message = 'Login
       role: safeUser.role,
       address: safeUser.address,
       avatar: safeUser.avatar,
-      distanceFromShop: safeUser.distanceFromShop
+      distanceFromShop: safeUser.distanceFromShop,
+      creditLimit: safeUser.creditLimit,
+      creditBalance: safeUser.creditBalance,
+      pendingAmount: safeUser.pendingAmount,
+      khataLocked: Boolean(safeUser.khataLocked),
+      khataLockReason: safeUser.khataLockReason || '',
+      khataLockedAt: safeUser.khataLockedAt || null,
+      whatsappConsent: Boolean(safeUser.whatsappConsent),
+      whatsappNumber: safeUser.whatsappNumber || ''
     }
   });
 };
@@ -439,48 +469,71 @@ router.post('/google/link', protect, async (req, res) => {
 // @desc    Rotate the httpOnly refresh cookie and issue a short-lived access token
 // @access  Public (refresh cookie required)
 router.post('/refresh', refreshLimiter, async (req, res) => {
+  setNoStoreHeaders(res);
   try {
+    if (!isTrustedCookieRequest(req)) {
+      return res.status(403).json({ success: false, message: 'Cross-site session request rejected.' });
+    }
+
     const rawToken = getRefreshCookie(req);
     if (!rawToken) {
       return res.status(401).json({ success: false, message: 'Session expired. Please sign in again.' });
     }
 
-    const session = await AuthSession.findOne({ tokenHash: hashRefreshToken(rawToken) }).select('+tokenHash');
-    if (!session) {
+    if (!isValidRefreshToken(rawToken)) {
       res.clearCookie(REFRESH_COOKIE, { ...refreshCookieOptions(), maxAge: undefined });
       return res.status(401).json({ success: false, message: 'Session expired. Please sign in again.' });
     }
 
-    // Reuse of a rotated token is treated as token theft: revoke the whole family.
-    if (session.revokedAt) {
-      await AuthSession.updateMany({ familyId: session.familyId, revokedAt: null }, { revokedAt: new Date() });
-      res.clearCookie(REFRESH_COOKIE, { ...refreshCookieOptions(), maxAge: undefined });
-      return res.status(401).json({ success: false, message: 'Session security check failed. Please sign in again.' });
-    }
+    const now = new Date();
+    const tokenHash = hashRefreshToken(rawToken);
+    // Atomically claim the active token so concurrent refresh calls cannot both rotate it.
+    const claimed = await AuthSession.findOneAndUpdate(
+      { tokenHash, revokedAt: null, expiresAt: { $gt: now } },
+      { $set: { revokedAt: now } },
+      { new: false }
+    );
 
-    if (session.expiresAt <= new Date()) {
-      await AuthSession.findByIdAndUpdate(session._id, { revokedAt: new Date() });
+    if (!claimed) {
+      const existing = await AuthSession.findOne({ tokenHash }).select('familyId revokedAt expiresAt');
+      if (existing?.revokedAt) {
+        await AuthSession.updateMany(
+          { familyId: existing.familyId, revokedAt: null },
+          { $set: { revokedAt: now } }
+        );
+        res.clearCookie(REFRESH_COOKIE, { ...refreshCookieOptions(), maxAge: undefined });
+        return res.status(401).json({ success: false, message: 'Session security check failed. Please sign in again.' });
+      }
+      if (existing && existing.expiresAt <= now) {
+        await AuthSession.findByIdAndUpdate(existing._id, { $set: { revokedAt: now } });
+      }
       res.clearCookie(REFRESH_COOKIE, { ...refreshCookieOptions(), maxAge: undefined });
       return res.status(401).json({ success: false, message: 'Session expired. Please sign in again.' });
     }
 
-    const user = await User.findById(session.user);
+    const user = await User.findById(claimed.user);
     if (!user || !user.isActive) {
-      await AuthSession.findByIdAndUpdate(session._id, { revokedAt: new Date() });
+      await AuthSession.updateMany(
+        { familyId: claimed.familyId, revokedAt: null },
+        { $set: { revokedAt: now } }
+      );
       res.clearCookie(REFRESH_COOKIE, { ...refreshCookieOptions(), maxAge: undefined });
       return res.status(401).json({ success: false, message: 'Account is not active.' });
     }
 
-    await AuthSession.findByIdAndUpdate(session._id, { revokedAt: new Date() });
-    const replacement = await issueRefreshSession(user, req, res, session.familyId);
-    await AuthSession.findByIdAndUpdate(session._id, { replacedBy: replacement._id });
+    const replacement = await issueRefreshSession(user, req, res, claimed.familyId);
+    await AuthSession.findByIdAndUpdate(claimed._id, { $set: { replacedBy: replacement._id } });
 
+    const safeUser = sanitizeUserForResponse(user);
     return res.json({
       success: true,
       message: 'Session refreshed',
       token: generateToken(user._id),
       expiresIn: ACCESS_TOKEN_EXPIRE,
-      user: sanitizeUserForResponse(user)
+      user: {
+        ...safeUser,
+        id: safeUser._id
+      }
     });
   } catch (error) {
     console.error('❌ /auth/refresh error:', error);
@@ -493,7 +546,11 @@ router.post('/refresh', refreshLimiter, async (req, res) => {
 // @desc    Revoke the current refresh session
 // @access  Public (works even when access token has expired)
 router.post('/logout', async (req, res) => {
+  setNoStoreHeaders(res);
   try {
+    if (!isTrustedCookieRequest(req)) {
+      return res.status(403).json({ success: false, message: 'Cross-site session request rejected.' });
+    }
     await revokeRefreshCookie(req, res);
     return res.json({ success: true, message: 'Logged out successfully' });
   } catch (error) {
@@ -503,6 +560,7 @@ router.post('/logout', async (req, res) => {
 });
 
 router.post('/logout-all', protect, async (req, res) => {
+  setNoStoreHeaders(res);
   try {
     await revokeUserSessions(req.user._id);
     res.clearCookie(REFRESH_COOKIE, { ...refreshCookieOptions(), maxAge: undefined });
@@ -916,8 +974,25 @@ router.get('/me', protect, async (req, res) => {
 // @access  Private
 router.put('/profile', protect, async (req, res) => {
   try {
-    const { name, email, address } = req.body;
+    const { name, email, address, whatsappConsent, whatsappNumber } = req.body;
     const updateData = pickFields({ name, email }, ['name', 'email']);
+
+    if (whatsappConsent !== undefined) {
+      updateData.whatsappConsent = Boolean(whatsappConsent);
+    }
+
+    if (whatsappNumber !== undefined) {
+      const trimmed = String(whatsappNumber || '').trim();
+      if (!trimmed) {
+        updateData.whatsappNumber = undefined;
+      } else {
+        const normWa = normalizeMobile(trimmed);
+        if (!normWa) {
+          return res.status(400).json({ success: false, message: 'Invalid WhatsApp mobile number (10-digit Indian mobile required).' });
+        }
+        updateData.whatsappNumber = normWa;
+      }
+    }
 
     if (address) {
       if (address.lat != null && address.lng != null) {
@@ -944,7 +1019,7 @@ router.put('/profile', protect, async (req, res) => {
     }
 
     const user = await User.findByIdAndUpdate(req.user._id, updateData, { new: true, runValidators: true });
-    res.json({ success: true, message: 'Profile updated', user });
+    res.json({ success: true, message: 'Profile updated', user: sanitizeUserForResponse(user) });
   } catch (error) {
     console.error('❌ profile route error:', error);
     if (error.name === 'ValidationError') {
@@ -977,6 +1052,8 @@ router.put('/password', protect, async (req, res) => {
     user.password = newPassword;
     await user.save();
     await revokeUserSessions(user._id);
+    setNoStoreHeaders(res);
+    res.clearCookie(REFRESH_COOKIE, { ...refreshCookieOptions(), maxAge: undefined });
 
     res.json({ success: true, message: 'Password updated successfully' });
   } catch (error) {

@@ -208,4 +208,25 @@ describe('Cart place-order duplicate protection', () => {
       }));
     });
   });
+
+  it('disables Credit (Khata) option with reason when khataLocked is true while keeping Cash on Delivery active', async () => {
+    authState.user = { ...USER, khataLocked: true, khataLockReason: 'Overdue balance' };
+    await renderCart();
+
+    expect(screen.getByText('Khata Locked')).toBeInTheDocument();
+    expect(screen.getByText(/Overdue balance/)).toBeInTheDocument();
+
+    const creditRadio = screen.getByRole('radio', { name: /Credit \(Khata Account\)/ });
+    expect(creditRadio).toBeDisabled();
+
+    // COD remains available
+    const cashRadio = screen.getByRole('radio', { name: /Pay cash when order arrives/ });
+    expect(cashRadio).not.toBeDisabled();
+    fireEvent.click(cashRadio);
+    fireEvent.click(screen.getByRole('button', { name: 'Place Order' }));
+
+    await waitFor(() => {
+      expect(createOrder).toHaveBeenCalledWith(expect.objectContaining({ paymentMethod: 'cash' }));
+    });
+  });
 });

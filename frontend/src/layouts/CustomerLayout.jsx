@@ -3,7 +3,7 @@ import { useAuth } from '../context/AuthContext';
 import { useCart } from '../context/CartContext';
 import { useState, useEffect, useCallback } from 'react';
 import { getNotifications, markRead, markAllRead } from '../services/api';
-import { FiShoppingCart, FiUser, FiMenu, FiX, FiHome, FiPackage, FiLogOut, FiLogIn, FiClipboard, FiBell, FiCheck } from 'react-icons/fi';
+import { FiShoppingCart, FiUser, FiMenu, FiX, FiHome, FiPackage, FiLogOut, FiLogIn, FiClipboard, FiBell, FiCheck, FiMessageSquare } from 'react-icons/fi';
 import { FaWhatsapp } from 'react-icons/fa';
 import ThemeToggle from '../components/common/ThemeToggle';
 import MobileBottomNav from '../components/common/MobileBottomNav';
@@ -69,6 +69,7 @@ export default function CustomerLayout() {
 
   if (user) {
     navLinks.push({ path: '/orders', label: 'My Orders', icon: <FiClipboard /> });
+    navLinks.push({ path: '/product-requests', label: 'My Requests', icon: <FiMessageSquare /> });
   }
 
   return (
@@ -87,7 +88,7 @@ export default function CustomerLayout() {
                 />
               </div>
               <div className="hidden sm:block">
-                <h1 className="text-base font-extrabold text-slate-900 dark:text-white leading-tight tracking-tight">Ganesh Trades</h1>
+                <span className="block text-base font-extrabold text-slate-900 dark:text-white leading-tight tracking-tight">Ganesh Trades</span>
                 <p className="text-[10px] text-amber-600 dark:text-amber-400 font-semibold tracking-wider -mt-0.5 uppercase">Grocery &amp; Wholesale</p>
               </div>
             </Link>
@@ -149,7 +150,7 @@ export default function CustomerLayout() {
                               className={`p-3.5 hover:bg-slate-50 dark:hover:bg-navy-800/70 transition-colors cursor-pointer flex items-start gap-3 ${!n.isRead ? 'bg-mint-500/10' : ''}`}
                             >
                               <span className="text-lg flex-shrink-0 mt-0.5">
-                                {{ order: '📦', delivery: '🚚', payment: '💳', promotion: '🎉', new_product: '🆕', payment_reminder: '💰' }[n.type] || '📢'}
+                                {{ order: '📦', delivery: '🚚', payment: '💳', promotion: '🎉', new_product: '🆕', payment_reminder: '💰', product_request: '🛍️', khata: '📖' }[n.type] || '📢'}
                               </span>
                               <div className="flex-1 min-w-0">
                                 <p className={`text-xs font-semibold ${!n.isRead ? 'text-mint-700 dark:text-mint-300' : 'text-slate-800 dark:text-slate-200'}`}>{n.title}</p>
@@ -205,30 +206,30 @@ export default function CustomerLayout() {
 
         {/* Mobile Menu */}
         {menuOpen && (
-          <div className="md:hidden bg-navy-900 border-t border-navy-800 animate-fadeIn">
+          <div className="md:hidden bg-white dark:bg-navy-900 border-t border-slate-200 dark:border-navy-800 animate-fadeIn">
             <div className="px-4 py-3 space-y-1.5">
               {navLinks.map(link => (
                 <Link key={link.path} to={link.path} onClick={() => setMenuOpen(false)}
-                  className={`flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-medium ${isActive(link.path) ? 'bg-mint-500/10 text-mint-400 border border-mint-500/30' : 'text-slate-300 hover:bg-navy-800'}`}>
+                  className={`flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-medium ${isActive(link.path) ? 'bg-mint-500/10 text-mint-600 dark:text-mint-400 border border-mint-500/30' : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-navy-800'}`}>
                   {link.icon} {link.label}
                 </Link>
               ))}
               {user ? (
                 <>
-                  <Link to="/profile" onClick={() => setMenuOpen(false)} className="flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-medium text-slate-300 hover:bg-navy-800">
-                    <FiUser className="text-mint-400" /> Profile
+                  <Link to="/profile" onClick={() => setMenuOpen(false)} className="flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-navy-800">
+                    <FiUser className="text-mint-600 dark:text-mint-400" /> Profile
                   </Link>
                   {(user.role === 'admin' || user.role === 'manager') && (
-                    <Link to="/admin" onClick={() => setMenuOpen(false)} className="flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-medium text-mint-400 hover:bg-navy-800">
+                    <Link to="/admin" onClick={() => setMenuOpen(false)} className="flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-medium text-mint-600 dark:text-mint-400 hover:bg-slate-100 dark:hover:bg-navy-800">
                       <FiClipboard /> Admin Dashboard
                     </Link>
                   )}
-                  <button onClick={handleLogout} className="flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-medium text-red-400 hover:bg-navy-800 w-full text-left">
+                  <button onClick={handleLogout} className="flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-medium text-red-600 dark:text-red-400 hover:bg-slate-100 dark:hover:bg-navy-800 w-full text-left">
                     <FiLogOut /> Logout
                   </button>
                 </>
               ) : (
-                <Link to="/login" onClick={() => setMenuOpen(false)} className="flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-medium text-mint-400 hover:bg-navy-800">
+                <Link to="/login" onClick={() => setMenuOpen(false)} className="flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-medium text-mint-600 dark:text-mint-400 hover:bg-slate-100 dark:hover:bg-navy-800">
                   <FiLogIn /> Login
                 </Link>
               )}
@@ -296,7 +297,7 @@ export default function CustomerLayout() {
                 <p className="flex items-center gap-2"><span>📞</span> +91 80104 12539</p>
                 <p className="flex items-center gap-2"><span>📧</span> info@ganeshtrades.com</p>
                 <p className="flex items-center gap-2"><span>📍</span> Main Market, Local</p>
-                <p className="text-xs text-slate-500 pt-1">Grievance Officer: info@ganeshtrades.com · Mon–Sat, 10 AM–6 PM</p>
+                <p className="text-xs text-slate-400 pt-1">Grievance Officer: info@ganeshtrades.com · Mon–Sat, 10 AM–6 PM</p>
               </div>
             </div>
           </div>

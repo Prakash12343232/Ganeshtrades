@@ -2,10 +2,13 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { getProducts } from '../../services/api';
 import { useCart } from '../../context/CartContext';
-import { FiSearch, FiShoppingCart, FiFilter, FiStar, FiX } from 'react-icons/fi';
+import { useAuth } from '../../context/AuthContext';
+import { FiSearch, FiShoppingCart, FiFilter, FiStar, FiX, FiPlus } from 'react-icons/fi';
 import ProductImage from '../../components/common/ProductImage';
 import LooseOrderControl from '../../components/common/LooseOrderControl';
-import { formatWeight } from '../../utils/quantity';
+import ProductRequestModal from '../../components/customer/ProductRequestModal';
+import { formatWeight, getDisplayRate, isWholesaleCustomer } from '../../utils/quantity';
+import { applySeo, SITE_URL } from '../../utils/seo';
 import toast from 'react-hot-toast';
 
 const CATEGORIES = [
@@ -39,6 +42,7 @@ export default function Products() {
   const [products, setProducts] = useState([]);
   const [loading, setLoading] = useState(true);
   const [showFilters, setShowFilters] = useState(false);
+  const [requestModalOpen, setRequestModalOpen] = useState(false);
 
   // Filters state initialized from URL search params
   const [search, setSearch] = useState(searchParams.get('search') || '');
@@ -54,6 +58,7 @@ export default function Products() {
 
   const [pagination, setPagination] = useState({ total: 0, page: 1, pages: 1 });
   const { addToCart } = useCart();
+  const { user } = useAuth();
 
   const fetchProducts = useCallback(async (page = 1) => {
     setLoading(true);
@@ -92,6 +97,20 @@ export default function Products() {
   useEffect(() => {
     if (searchParams.get('focus') === 'search') searchInputRef.current?.focus();
   }, [searchParams]);
+
+  useEffect(() => {
+    const matchedCat = CATEGORIES.find((c) => c.value === category && c.value);
+    const catName = matchedCat ? matchedCat.label.replace(/^[^\w]+/, '').trim() : '';
+    applySeo({
+      title: catName
+        ? `${catName} — Ganesh Trades`
+        : 'All Grocery & Wholesale Products — Ganesh Trades',
+      description: catName
+        ? `Shop ${catName} online at Ganesh Trades at retail and wholesale prices with fast local delivery.`
+        : 'Browse fresh rice, grains, dal, pulses, spices, cooking oil, ghee, sugar, jaggery, dry fruits, and daily essentials at Ganesh Trades.',
+      canonical: `${SITE_URL}/products`,
+    });
+  }, [category]);
 
   const handleSearchSubmit = (e) => {
     e.preventDefault();
@@ -144,6 +163,15 @@ export default function Products() {
             }`}
           >
             <FiFilter /> Filters {activeFilterCount > 0 && <span className="w-5 h-5 bg-mint-500 text-navy-950 rounded-full text-xs font-bold flex items-center justify-center">{activeFilterCount}</span>}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setRequestModalOpen(true)}
+            className="flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-mint-500 hover:bg-mint-400 text-navy-950 font-bold text-sm shadow-sm transition-all whitespace-nowrap"
+            title="Request a product not listed"
+          >
+            <FiPlus className="w-4 h-4" /> <span className="hidden sm:inline">Request Product</span>
           </button>
         </div>
       </div>
@@ -275,15 +303,25 @@ export default function Products() {
           ))}
         </div>
       ) : products.length === 0 ? (
-        <div className="text-center py-16 bg-white dark:bg-navy-900 rounded-2xl border border-slate-200 dark:border-navy-800 shadow-sm">
+        <div className="text-center py-16 bg-white dark:bg-navy-900 rounded-2xl border border-slate-200 dark:border-navy-800 shadow-sm px-4">
           <span className="text-5xl mb-4 block">🔍</span>
           <h3 className="text-lg font-bold text-slate-800 dark:text-slate-200">No products match your criteria</h3>
           <p className="text-slate-500 dark:text-slate-400 text-sm mt-1">Try adjusting your filters or search term</p>
-          {activeFilterCount > 0 && (
-            <button onClick={clearAllFilters} className="mt-4 px-4 py-2 bg-mint-500/10 border border-mint-500/30 text-mint-600 dark:text-mint-400 rounded-xl text-sm font-semibold hover:bg-mint-500/20 transition-all">
-              Clear All Filters
+          <div className="mt-5 flex flex-wrap items-center justify-center gap-3">
+            {activeFilterCount > 0 && (
+              <button onClick={clearAllFilters} className="px-4 py-2 bg-mint-500/10 border border-mint-500/30 text-mint-600 dark:text-mint-400 rounded-xl text-sm font-semibold hover:bg-mint-500/20 transition-all">
+                Clear All Filters
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setRequestModalOpen(true)}
+              className="inline-flex items-center gap-1.5 px-4 py-2 bg-mint-500 hover:bg-mint-400 text-navy-950 rounded-xl text-sm font-bold shadow-md shadow-mint-500/20 transition-all"
+            >
+              <FiPlus className="w-4 h-4" />
+              {search ? `Request "${search}"` : 'Request This Product'}
             </button>
-          )}
+          </div>
         </div>
       ) : (
         <div className="mobile-product-grid grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4">
@@ -293,7 +331,8 @@ export default function Products() {
             const lowStock = isLoose
               ? Number(product.stockGrams) <= Number(product.minOrderQtyGrams || 0)
               : product.stock <= product.minStock;
-            const rate = isLoose ? (product.pricePerKg ?? product.price) : product.price;
+            const isWholesale = Boolean(product.wholesalePrice && isWholesaleCustomer(user));
+            const rate = getDisplayRate(product, user);
             return (
               <div key={product._id} data-testid="product-card" className="product-card bg-white dark:bg-navy-900 rounded-2xl border border-slate-200 dark:border-navy-800/80 overflow-hidden shadow-sm hover:shadow-xl hover:border-mint-500/40 hover:shadow-mint-500/10 transition-all group relative flex flex-col justify-between">
                 {product.isFeatured && (
@@ -335,10 +374,15 @@ export default function Products() {
                       <div>
                         <span className="text-lg font-bold text-mint-600 dark:text-mint-400">₹{rate}</span>
                         <span className="text-xs text-slate-500 dark:text-slate-400 ml-1">/{isLoose ? 'kg' : product.unit}</span>
+                        {isWholesale && (
+                          <span className="ml-1.5 inline-block px-1.5 py-0.5 bg-mint-500/15 border border-mint-500/30 text-mint-600 dark:text-mint-300 text-[10px] font-bold rounded-full align-middle">
+                            Wholesale
+                          </span>
+                        )}
                       </div>
                       {!isLoose && (
                         <button
-                          onClick={() => addToCart(product)}
+                          onClick={() => addToCart(product, 1, { user })}
                           disabled={product.stock === 0}
                           className="p-2 bg-mint-500 text-navy-950 font-bold rounded-lg hover:bg-mint-400 transition-all disabled:opacity-40 disabled:cursor-not-allowed"
                         >
@@ -387,6 +431,11 @@ export default function Products() {
           ))}
         </div>
       )}
+      <ProductRequestModal
+        isOpen={requestModalOpen}
+        onClose={() => setRequestModalOpen(false)}
+        initialProductName={search}
+      />
     </div>
   );
 }

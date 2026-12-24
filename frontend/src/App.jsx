@@ -1,6 +1,7 @@
-import { lazy, Suspense } from 'react';
-import { Routes, Route, Navigate } from 'react-router-dom';
+import { lazy, Suspense, useEffect } from 'react';
+import { Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import { useAuth } from './context/AuthContext';
+import { applySeo, getRouteSeo } from './utils/seo';
 
 // Layouts
 import CustomerLayout from './layouts/CustomerLayout';
@@ -34,6 +35,8 @@ import Contact from './pages/legal/Contact';
 // Common
 import CookieConsent from './components/common/CookieConsent';
 
+const MyProductRequests = lazy(() => import('./pages/customer/MyProductRequests'));
+
 // Lazy Loaded Admin Pages
 const Dashboard = lazy(() => import('./pages/admin/Dashboard'));
 const AdminOrders = lazy(() => import('./pages/admin/AdminOrders'));
@@ -52,6 +55,9 @@ const AdminReviews = lazy(() => import('./pages/admin/AdminReviews'));
 const AdminNotifications = lazy(() => import('./pages/admin/AdminNotifications'));
 const AdminCustomerDetail = lazy(() => import('./pages/admin/AdminCustomerDetail'));
 const AdminStaff = lazy(() => import('./pages/admin/AdminStaff'));
+const AdminBillScanner = lazy(() => import('./pages/admin/AdminBillScanner'));
+const AdminProductRequests = lazy(() => import('./pages/admin/AdminProductRequests'));
+const AdminGrahak = lazy(() => import('./pages/admin/AdminGrahak'));
 
 // Lazy Loaded Manager Pages
 const ManagerDashboard = lazy(() => import('./pages/manager/ManagerDashboard'));
@@ -85,9 +91,18 @@ const WorkerRoute = ({ children }) => {
   return user?.role === 'staff' ? children : <Navigate to="/" />;
 };
 
+const RouteSeoSync = () => {
+  const { pathname } = useLocation();
+  useEffect(() => {
+    applySeo(getRouteSeo(pathname));
+  }, [pathname]);
+  return null;
+};
+
 function App() {
   return (
     <Suspense fallback={<div className="flex items-center justify-center h-screen"><div className="animate-spin rounded-full h-12 w-12 border-t-2 border-primary-500"></div></div>}>
+      <RouteSeoSync />
       <CookieConsent />
       <Routes>
         {/* Auth Routes */}
@@ -103,6 +118,7 @@ function App() {
           <Route path="cart" element={<PrivateRoute><Cart /></PrivateRoute>} />
           <Route path="orders" element={<PrivateRoute><MyOrders /></PrivateRoute>} />
           <Route path="orders/:id" element={<PrivateRoute><OrderDetail /></PrivateRoute>} />
+          <Route path="product-requests" element={<PrivateRoute><MyProductRequests /></PrivateRoute>} />
           <Route path="profile" element={<PrivateRoute><Profile /></PrivateRoute>} />
           <Route path="privacy-policy" element={<PrivacyPolicy />} />
           <Route path="terms" element={<Terms />} />
@@ -121,6 +137,8 @@ function App() {
           <Route path="payments" element={<AdminPayments />} />
           <Route path="reports" element={<AdminReports />} />
           <Route path="inventory" element={<AdminInventory />} />
+          <Route path="bill-scanner" element={<AdminBillScanner />} />
+          <Route path="product-requests" element={<AdminProductRequests />} />
           <Route path="credit" element={<AdminCredit />} />
           <Route path="suppliers" element={<AdminSuppliers />} />
           <Route path="expenses" element={<AdminExpenses />} />
@@ -128,6 +146,7 @@ function App() {
           <Route path="reviews" element={<AdminReviews />} />
           <Route path="notifications" element={<AdminNotifications />} />
           <Route path="staff" element={<AdminStaff />} />
+          <Route path="grahak" element={<AdminOnlyRoute><AdminGrahak /></AdminOnlyRoute>} />
           <Route path="backups" element={<AdminOnlyRoute><AdminBackups /></AdminOnlyRoute>} />
           <Route path="coverage" element={<AdminCoverage />} />
         </Route>

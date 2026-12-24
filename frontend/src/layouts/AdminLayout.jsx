@@ -2,7 +2,7 @@ import { Outlet, Link, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { useState, useEffect, Suspense } from 'react';
 import { getNotifications } from '../services/api';
-import { FiHome, FiPackage, FiUsers, FiDollarSign, FiBarChart2, FiBox, FiLogOut, FiMenu, FiArrowLeft, FiBell, FiTruck, FiBookOpen, FiFileText, FiDatabase, FiMap, FiShoppingBag, FiStar, FiCpu, FiUploadCloud } from 'react-icons/fi';
+import { FiHome, FiPackage, FiUsers, FiDollarSign, FiBarChart2, FiBox, FiLogOut, FiMenu, FiArrowLeft, FiBell, FiTruck, FiBookOpen, FiFileText, FiDatabase, FiMap, FiShoppingBag, FiStar, FiCpu, FiUploadCloud, FiInbox } from 'react-icons/fi';
 import logoIcon from '../assets/logo-icon.png';
 import AiBusinessAssistant from '../components/admin/AiBusinessAssistant';
 import DataImportWizard from '../components/admin/DataImportWizard';
@@ -31,6 +31,8 @@ export default function AdminLayout() {
     { path: '/admin/staff', label: 'Staff & Partners', icon: <FiUsers /> },
     { path: '/admin/products', label: 'Products', icon: <FiPackage /> },
     { path: '/admin/inventory', label: 'Inventory', icon: <FiBox /> },
+    { path: '/admin/bill-scanner', label: 'AI Bill Scanner', icon: <FiUploadCloud /> },
+    { path: '/admin/product-requests', label: 'Product Requests', icon: <FiInbox /> },
     { path: '/admin/reviews', label: 'Reviews', icon: <FiStar /> },
     { path: '/admin/notifications', label: 'Notifications', icon: <FiBell /> },
     { path: '/admin/customers', label: 'Customers', icon: <FiUsers /> },
@@ -43,6 +45,7 @@ export default function AdminLayout() {
   ];
 
   if (user?.role === 'admin') {
+    menuItems.push({ path: '/admin/grahak', label: 'GRAHAK AI', icon: <FiCpu /> });
     menuItems.push({ path: '/admin/backups', label: 'Database Backups', icon: <FiDatabase /> });
   }
 

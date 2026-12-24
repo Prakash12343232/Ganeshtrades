@@ -5,11 +5,25 @@ const baseURL = rawBaseURL.endsWith('/') ? rawBaseURL.slice(0, -1) : rawBaseURL;
 
 const API = axios.create({ baseURL, withCredentials: true });
 
+const SESSION_HINT_KEY = 'gt_has_session';
+
+const safeStorageGet = (storage, key) => {
+  try { return storage.getItem(key); } catch { return null; }
+};
+
+const safeStorageSet = (storage, key, value) => {
+  try { storage.setItem(key, value); } catch { /* ignore storage restrictions */ }
+};
+
+const safeStorageRemove = (storage, key) => {
+  try { storage.removeItem(key); } catch { /* ignore storage restrictions */ }
+};
+
 const getStoredToken = () => {
-  const token = sessionStorage.getItem('gt_token');
-  if (localStorage.getItem('gt_token')) {
-    localStorage.removeItem('gt_token');
-    localStorage.removeItem('gt_user');
+  const token = safeStorageGet(sessionStorage, 'gt_token');
+  if (safeStorageGet(localStorage, 'gt_token')) {
+    safeStorageRemove(localStorage, 'gt_token');
+    safeStorageRemove(localStorage, 'gt_user');
   }
   return token;
 };
@@ -23,10 +37,11 @@ API.interceptors.request.use((config) => {
 let refreshPromise = null;
 
 const clearClientAuth = () => {
-  sessionStorage.removeItem('gt_token');
-  sessionStorage.removeItem('gt_user');
-  localStorage.removeItem('gt_token');
-  localStorage.removeItem('gt_user');
+  safeStorageRemove(sessionStorage, 'gt_token');
+  safeStorageRemove(sessionStorage, 'gt_user');
+  safeStorageRemove(localStorage, 'gt_token');
+  safeStorageRemove(localStorage, 'gt_user');
+  safeStorageRemove(localStorage, SESSION_HINT_KEY);
 };
 
 const isAuthEndpoint = (url = '') => /\/auth\/(login|register|google(?:\/link)?|refresh|logout|send-otp|verify-otp|forgot-password|reset-password)/.test(url);
@@ -36,9 +51,14 @@ const refreshAccessToken = async () => {
     refreshPromise = API.post('/auth/refresh')
       .then(({ data }) => {
         if (!data?.token) throw new Error('Refresh response did not contain an access token');
-        sessionStorage.setItem('gt_token', data.token);
-        if (data.user) sessionStorage.setItem('gt_user', JSON.stringify(data.user));
+        safeStorageSet(sessionStorage, 'gt_token', data.token);
+        if (data.user) safeStorageSet(sessionStorage, 'gt_user', JSON.stringify(data.user));
+        safeStorageSet(localStorage, SESSION_HINT_KEY, '1');
         return data.token;
+      })
+      .catch((err) => {
+        safeStorageRemove(localStorage, SESSION_HINT_KEY);
+        throw err;
       })
       .finally(() => { refreshPromise = null; });
   }
@@ -240,5 +260,47 @@ export const getWorkerDeliveries = (params) => API.get('/worker/deliveries', { p
 export const getWorkerDelivery = (id) => API.get(`/worker/deliveries/${id}`);
 export const updateWorkerDeliveryStatus = (id, data) => API.put(`/worker/deliveries/${id}/status`, data);
 export const workerCollectPayment = (id, data) => API.post(`/worker/deliveries/${id}/payment`, data);
+
+// ── Phase 2: Customer Khata Lock/Unlock Control ──
+export const getKhataCustomers = (params) => API.get('/khata/customers', { params });
+export const getKhataTransactions = (params) => API.get('/khata/transactions', { params });
+export const getKhataHistory = (id, params) => API.get(`/khata/${id}/history`, { params });
+export const lockCustomerKhata = (id, data) => API.post(`/khata/${id}/lock`, data);
+export const unlockCustomerKhata = (id, data) => API.post(`/khata/${id}/unlock`, data);
+
+// ── Phase 2: Customer Product Requests ──
+export const createProductRequest = (data) => API.post('/product-requests', data);
+export const getMyProductRequests = (params) => API.get('/product-requests/my', { params });
+export const getProductRequests = (params) => API.get('/product-requests', { params });
+export const approveProductRequest = (id, data) => API.post(`/product-requests/${id}/approve`, data);
+export const rejectProductRequest = (id, data) => API.post(`/product-requests/${id}/reject`, data);
+export const fulfillProductRequest = (id) => API.put(`/product-requests/${id}/fulfill`);
+
+// ── Phase 2: AI Supplier Bill Scanner ──
+export const scanSupplierBill = (formData) =>
+  API.post('/supplier-bills/scan', formData, {
+    headers: { 'Content-Type': 'multipart/form-data' }
+  });
+export const getSupplierBills = (params) => API.get('/supplier-bills', { params });
+export const getSupplierBill = (id) => API.get(`/supplier-bills/${id}`);
+export const approveSupplierBill = (id, data) => API.post(`/supplier-bills/${id}/approve`, data);
+export const rejectSupplierBill = (id, data) => API.post(`/supplier-bills/${id}/reject`, data);
+
+// ── GRAHAK AI: 100 AI Customer Read-Only Simulator (admin only) ──
+export const getGrahakStatus = () => API.get('/grahak/status');
+export const getGrahakSettings = () => API.get('/grahak/settings');
+export const getGrahakRuns = (params) => API.get('/grahak/runs', { params });
+export const getGrahakRun = (id, params) => API.get(`/grahak/runs/${id}`, { params });
+export const getGrahakPersonas = (params) => API.get('/grahak/personas', { params });
+export const getGrahakResults = (params) => API.get('/grahak/results', { params });
+export const startGrahakRun = (data) => API.post('/grahak/runs', data);
+export const pauseGrahakRun = (id) => API.post(`/grahak/runs/${id}/pause`);
+export const resumeGrahakRun = (id) => API.post(`/grahak/runs/${id}/resume`);
+export const cancelGrahakRun = (id) => API.post(`/grahak/runs/${id}/cancel`);
+export const exportGrahakReport = (id, format = 'json') =>
+  API.get(`/grahak/runs/${id}/report`, {
+    params: { format, download: 'true' },
+    responseType: format === 'html' ? 'text' : 'json'
+  });
 
 export default API;

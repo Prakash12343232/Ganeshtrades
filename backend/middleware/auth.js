@@ -56,4 +56,37 @@ const authorize = (...roles) => {
   };
 };
 
-module.exports = { protect, authorize };
+// Optional auth - attaches req.user when a valid active access token is sent,
+// otherwise continues anonymously so public catalog browsing never breaks.
+const optionalAuth = async (req, res, next) => {
+  try {
+    let token;
+    if (req.headers.authorization && req.headers.authorization.startsWith('Bearer')) {
+      token = req.headers.authorization.split(' ')[1];
+    }
+    if (!token) {
+      req.user = null;
+      return next();
+    }
+
+    const jwtSecret = process.env.JWT_SECRET || (process.env.NODE_ENV === 'test' ? 'testsecret' : undefined);
+    if (!jwtSecret) {
+      req.user = null;
+      return next();
+    }
+
+    const decoded = jwt.verify(token, jwtSecret, { algorithms: ['HS256'] });
+    if (!decoded?.id || (decoded.type && decoded.type !== 'access')) {
+      req.user = null;
+      return next();
+    }
+
+    const user = await User.findById(decoded.id).select('-password');
+    req.user = user && user.isActive ? user : null;
+  } catch {
+    req.user = null;
+  }
+  return next();
+};
+
+module.exports = { protect, authorize, optionalAuth };
