@@ -43,14 +43,17 @@ jobs:
           --rollback-on-failure
 
       - name: Verify OTP Server Readiness (with Automated Rollback on Failure)
-        if: ${{ (github.event_name == 'workflow_dispatch' && inputs.otp_url != '') || vars.OTP_SERVER_URL != '' || secrets.RENDER_OTP_SERVICE_ID != '' }}
         env:
           RENDER_API_KEY: ${{ secrets.RENDER_API_KEY }}
           RENDER_SERVICE_ID: ${{ secrets.RENDER_OTP_SERVICE_ID }}
           ALERT_WEBHOOK_URL: ${{ secrets.ALERT_WEBHOOK_URL }}
+          OTP_SERVER_URL: ${{ github.event.inputs.otp_url || vars.OTP_SERVER_URL }}
           HEALTH_CHECK_ATTEMPTS: '12'
           HEALTH_CHECK_INTERVAL_MS: '10000'
-        run: >
-          node scripts/deploy-health-check.js
-          --url "${{ github.event.inputs.otp_url || vars.OTP_SERVER_URL || 'https://ganeshtrades-otp-server.onrender.com' }}"
-          --rollback-on-failure
+        run: |
+          if [ -z "$OTP_SERVER_URL" ] && [ -z "$RENDER_SERVICE_ID" ]; then
+            echo "Standalone OTP server not configured (single-DB OTP topology active); skipping check."
+            exit 0
+          fi
+          TARGET_OTP_URL="${OTP_SERVER_URL:-https://ganeshtrades-otp-server.onrender.com}"
+          node scripts/deploy-health-check.js --url "$TARGET_OTP_URL" --rollback-on-failure
