@@ -579,4 +579,94 @@ describe('Phase 2 — AI Supplier Bill Scanner & Safe Inventory Commit', () => {
     const poCount = await PurchaseOrder.countDocuments({ supplier: supplier._id });
     expect(poCount).toBe(1);
   });
+
+  test('falls back to secondary Gemini model when primary model returns HTTP 503 UNAVAILABLE', async () => {
+    process.env.GEMINI_API_KEY = 'test-gemini-fallback-key';
+
+    const fetchSpy = jest.spyOn(global, 'fetch')
+      .mockResolvedValueOnce({
+        ok: false,
+        status: 503,
+        text: async () => JSON.stringify({
+          error: {
+            code: 503,
+            message: 'This model is currently experiencing high demand.',
+            status: 'UNAVAILABLE'
+          }
+        })
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          candidates: [
+            {
+              content: {
+                parts: [
+                  {
+                    text: JSON.stringify({
+                      supplierName: 'Mahalaxmi Wholesale',
+                      invoiceNumber: 'INV-FALLBACK-503',
+                      totalAmount: 700,
+                      items: [
+                        {
+                          name: 'Fortune Mustard Oil 1L',
+                          brand: 'Fortune',
+                          unit: 'l',
+                          quantity: 5,
+                          purchasePrice: 140,
+                          lineTotal: 700
+                        }
+                      ]
+                    })
+                  }
+                ]
+              }
+            }
+          ]
+        })
+      });
+
+    const res = await request(app)
+      .post('/api/supplier-bills/scan')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .field('supplierId', String(supplier._id))
+      .attach('bill', PNG_BUFFER, { filename: 'fallback-503.png', contentType: 'image/png' });
+
+    expect(res.statusCode).toBe(201);
+    expect(res.body.data.status).toBe('pending_review');
+    expect(res.body.data.extractionProvider).toBe('gemini-2.5-flash-lite');
+    expect(res.body.data.items).toHaveLength(1);
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
+    expect(fetchSpy.mock.calls[0][0]).toContain('gemini-2.5-flash:generateContent');
+    expect(fetchSpy.mock.calls[1][0]).toContain('gemini-2.5-flash-lite:generateContent');
+  });
+
+  test('formats concise user-friendly message without raw JSON when all Gemini models return HTTP 503', async () => {
+    process.env.GEMINI_API_KEY = 'test-gemini-503-key';
+
+    jest.spyOn(global, 'fetch').mockResolvedValue({
+      ok: false,
+      status: 503,
+      text: async () => JSON.stringify({
+        error: {
+          code: 503,
+          message: 'This model is currently experiencing high demand. Spikes in demand are usually temporary.',
+          status: 'UNAVAILABLE'
+        }
+      })
+    });
+
+    const res = await request(app)
+      .post('/api/supplier-bills/scan')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .attach('bill', PNG_BUFFER, { filename: 'all-503.png', contentType: 'image/png' });
+
+    expect(res.statusCode).toBe(201);
+    expect(res.body.data.status).toBe('failed');
+    expect(res.body.data.extractionStatus).toBe('failed');
+    expect(res.body.data.extractionError).toMatch(/high demand \(HTTP 503\)/i);
+    expect(res.body.data.extractionError).not.toContain('{');
+    expect(res.body.data.extractionError).not.toContain('UNAVAILABLE');
+  });
 });

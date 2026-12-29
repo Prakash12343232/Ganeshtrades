@@ -249,8 +249,118 @@ function parseExtractedPayload(raw) {
   };
 }
 
+const DEFAULT_OCR_MODELS = [
+  'gemini-2.5-flash',
+  'gemini-2.5-flash-lite',
+  'gemini-2.0-flash'
+];
+
+function getOcrModelCandidates() {
+  const preferred = String(process.env.GEMINI_OCR_MODEL || '').trim();
+  const ordered = preferred ? [preferred, ...DEFAULT_OCR_MODELS] : DEFAULT_OCR_MODELS;
+  return [...new Set(ordered.filter(Boolean))];
+}
+
+function formatOcrProviderError(status, rawBody = '') {
+  let providerMessage = '';
+  let providerStatus = '';
+  try {
+    const parsed = JSON.parse(rawBody);
+    providerMessage = String(parsed?.error?.message || parsed?.message || '').trim();
+    providerStatus = String(parsed?.error?.status || '').trim();
+  } catch {
+    providerMessage = String(rawBody || '').replace(/\s+/g, ' ').trim();
+  }
+
+  if (status === 503 || status === 502 || status === 504 || providerStatus === 'UNAVAILABLE') {
+    return `AI OCR service is temporarily experiencing high demand (HTTP ${status || 503}). Please try scanning again in a few seconds.`;
+  }
+  if (status === 429 || providerStatus === 'RESOURCE_EXHAUSTED') {
+    return 'AI OCR rate limit reached (HTTP 429). Please wait a moment and try again.';
+  }
+  if (status === 401 || status === 403) {
+    return `AI OCR authentication failed (HTTP ${status}). Please verify GEMINI_API_KEY in backend settings.`;
+  }
+  const cleanDetail = (providerMessage || `HTTP ${status}`).replace(/\s+/g, ' ').slice(0, 140);
+  return `AI OCR provider error (HTTP ${status}): ${cleanDetail}`;
+}
+
+function sleepMs(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function callGeminiOcrModel({ model, apiKey, prompt, mimeType, base64Data, timeoutMs }) {
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const response = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-goog-api-key': apiKey
+        },
+        signal: controller.signal,
+        body: JSON.stringify({
+          contents: [
+            {
+              role: 'user',
+              parts: [
+                { text: prompt },
+                {
+                  inlineData: {
+                    mimeType,
+                    data: base64Data
+                  }
+                }
+              ]
+            }
+          ],
+          generationConfig: {
+            temperature: 0.1,
+            maxOutputTokens: 4096,
+            responseMimeType: 'application/json'
+          }
+        })
+      }
+    );
+
+    if (!response.ok) {
+      const errBody = typeof response.text === 'function' ? await response.text() : '';
+      const err = new Error(formatOcrProviderError(response.status, errBody));
+      err.status = response.status;
+      err.isHttpFailure = true;
+      err.retryable = response.status === 429 || response.status === 404 || response.status >= 500;
+      throw err;
+    }
+
+    const json = await response.json();
+    const rawText = json?.candidates?.[0]?.content?.parts?.[0]?.text || '';
+    if (!rawText) {
+      const emptyErr = new Error('AI OCR returned an empty response for this document.');
+      emptyErr.retryable = true;
+      throw emptyErr;
+    }
+
+    const cleaned = rawText
+      .replace(/^```(?:json)?\s*/i, '')
+      .replace(/\s*```$/i, '')
+      .trim();
+
+    const parsedJson = JSON.parse(cleaned);
+    return {
+      model,
+      data: parseExtractedPayload(parsedJson)
+    };
+  } finally {
+    clearTimeout(timeoutId);
+  }
+}
+
 /**
  * Call Gemini Vision / Document AI to parse a supplier bill image or PDF.
+ * Automatically retries and falls back across Gemini Flash models on transient 429/503 spikes.
  * Never fabricates items when unconfigured or when AI extraction fails.
  */
 async function extractBillWithAI({ buffer, mimeType }) {
@@ -292,89 +402,67 @@ async function extractBillWithAI({ buffer, mimeType }) {
     'If a field is illegible, use 0 for numbers or "" for strings. Never invent items not present on the bill.'
   ].join('\n');
 
-  const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), 30000);
+  const models = getOcrModelCandidates();
+  const base64Data = buffer.toString('base64');
+  const retryDelayMs = process.env.NODE_ENV === 'test' ? 10 : 750;
+  const startedAt = Date.now();
+  const totalBudgetMs = 22000;
+  let lastModel = models[0];
 
   try {
-    const json = await geminiOcrBreaker.execute(async () => {
-      const response = await fetch(
-        'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent',
-        {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'x-goog-api-key': apiKey
-          },
-          signal: controller.signal,
-          body: JSON.stringify({
-            contents: [
-              {
-                role: 'user',
-                parts: [
-                  { text: prompt },
-                  {
-                    inlineData: {
-                      mimeType,
-                      data: buffer.toString('base64')
-                    }
-                  }
-                ]
-              }
-            ],
-            generationConfig: {
-              temperature: 0.1,
-              maxOutputTokens: 4096,
-              responseMimeType: 'application/json'
-            }
-          })
-        }
-      );
+    const result = await geminiOcrBreaker.execute(async () => {
+      let lastErr = null;
 
-      if (!response.ok) {
-        const errBody = await response.text();
-        const err = new Error(`AI OCR provider error (HTTP ${response.status}): ${errBody.slice(0, 200)}`);
-        err.status = response.status;
-        err.isHttpFailure = true;
-        throw err;
+      for (let i = 0; i < models.length; i += 1) {
+        const model = models[i];
+        lastModel = model;
+        const elapsed = Date.now() - startedAt;
+        const remainingMs = totalBudgetMs - elapsed;
+        if (i > 0 && remainingMs < 2500) break;
+
+        try {
+          return await callGeminiOcrModel({
+            model,
+            apiKey,
+            prompt,
+            mimeType,
+            base64Data,
+            timeoutMs: Math.min(14000, Math.max(3000, remainingMs))
+          });
+        } catch (err) {
+          lastErr = err;
+          const isAbort = err?.name === 'AbortError';
+          const canRetry = err?.retryable || isAbort || !err?.status;
+          if (!canRetry || i === models.length - 1) {
+            throw err;
+          }
+          await sleepMs(retryDelayMs * (i + 1));
+        }
       }
 
-      return response.json();
+      throw lastErr || new Error('AI OCR extraction failed.');
     });
-
-    const rawText = json?.candidates?.[0]?.content?.parts?.[0]?.text || '';
-    if (!rawText) {
-      return {
-        ok: false,
-        provider: 'gemini-2.5-flash',
-        error: 'AI OCR returned an empty response for this document.'
-      };
-    }
-
-    const cleaned = rawText
-      .replace(/^```(?:json)?\s*/i, '')
-      .replace(/\s*```$/i, '')
-      .trim();
-
-    const parsedJson = JSON.parse(cleaned);
-    const normalized = parseExtractedPayload(parsedJson);
 
     return {
       ok: true,
-      provider: 'gemini-2.5-flash',
-      data: normalized
+      provider: result.model,
+      data: result.data
     };
   } catch (err) {
     const isCircuitOpen = err instanceof CircuitOpenError;
-    const retryable = isCircuitOpen || !err.status || err.status >= 500 || err.status === 429;
+    const retryable = isCircuitOpen || err?.retryable || !err?.status || err.status >= 500 || err.status === 429;
+    const message = isCircuitOpen
+      ? 'AI OCR service is temporarily busy due to repeated provider errors. Please try again in 30 seconds.'
+      : (err?.isHttpFailure
+          ? err.message
+          : `Failed to parse AI bill OCR output: ${String(err?.message || 'Unexpected error').slice(0, 140)}`);
     return {
       ok: false,
-      provider: 'gemini-2.5-flash',
+      provider: lastModel,
       retryable,
       circuitOpen: isCircuitOpen,
-      error: err.isHttpFailure ? err.message : `Failed to parse AI bill OCR output: ${err.message}`
+      error: message
     };
-  } finally {
-    clearTimeout(timeoutId);
   }
 }
 

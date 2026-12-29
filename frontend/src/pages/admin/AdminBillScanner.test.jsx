@@ -17,12 +17,14 @@ vi.mock('react-hot-toast', () => ({
 }));
 
 const {
+  scanSupplierBill,
   getSupplierBills,
   getSupplierBill,
   approveSupplierBill,
   getSuppliers,
   getProducts
 } = await import('../../services/api');
+const toast = (await import('react-hot-toast')).default;
 const AdminBillScanner = (await import('./AdminBillScanner.jsx')).default;
 
 const pendingBill = {
@@ -112,6 +114,56 @@ describe('AdminBillScanner', () => {
           ])
         })
       );
+    });
+  });
+
+  it('sanitizes raw JSON OCR errors, preserves the selected file on failure, and supports one-tap Retry Scan', async () => {
+    const raw503 = 'AI OCR provider error (HTTP 503): {"error":{"code":503,"message":"This model is currently experiencing high demand.","status":"UNAVAILABLE"}}';
+    scanSupplierBill
+      .mockResolvedValueOnce({
+        data: {
+          data: {
+            _id: 'b_fail',
+            fileName: 'bill.jpg',
+            status: 'failed',
+            extractionStatus: 'failed',
+            extractionError: raw503,
+            items: []
+          }
+        }
+      })
+      .mockResolvedValueOnce({
+        data: {
+          data: {
+            ...pendingBill,
+            _id: 'b_ok',
+            status: 'pending_review',
+            extractionStatus: 'parsed'
+          }
+        }
+      });
+
+    const { container } = render(<AdminBillScanner />);
+    expect(await screen.findByText('Inv #INV-101')).toBeInTheDocument();
+
+    const fileInput = container.querySelector('input[type="file"]');
+    const billFile = new File(['dummy-image'], 'bill.jpg', { type: 'image/jpeg' });
+    fireEvent.change(fileInput, { target: { files: [billFile] } });
+
+    fireEvent.click(screen.getByRole('button', { name: /Scan Supplier Bill/i }));
+
+    expect(await screen.findByText(/AI Extraction Failed/i)).toBeInTheDocument();
+    expect(toast.error).toHaveBeenCalledWith(
+      'AI OCR provider error (HTTP 503): This model is currently experiencing high demand.',
+      { id: 'supplier-bill-scan-error' }
+    );
+
+    const retryBtn = screen.getByRole('button', { name: /Retry Scan/i });
+    fireEvent.click(retryBtn);
+
+    await waitFor(() => {
+      expect(scanSupplierBill).toHaveBeenCalledTimes(2);
+      expect(toast.success).toHaveBeenCalledWith(expect.stringMatching(/Bill scanned/i));
     });
   });
 });

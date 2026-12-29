@@ -24,18 +24,41 @@ import { TableSkeleton } from '../../components/common/Skeleton';
 import EmptyState from '../../components/common/EmptyState';
 
 const BILL_STATUS_BADGE = {
-  pending_review: 'bg-amber-500/15 text-amber-300 border-amber-500/30',
-  approved: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30',
-  rejected: 'bg-rose-500/15 text-rose-300 border-rose-500/30',
-  failed: 'bg-slate-500/20 text-slate-300 border-slate-500/30'
+  pending_review: 'bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/35',
+  approved: 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/35',
+  rejected: 'bg-rose-500/15 text-rose-700 dark:text-rose-300 border-rose-500/35',
+  failed: 'bg-slate-500/15 text-slate-700 dark:text-slate-300 border-slate-500/35'
 };
 
 const MATCH_BADGE = {
-  matched: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30',
-  uncertain: 'bg-amber-500/15 text-amber-300 border-amber-500/30',
-  new: 'bg-cyan-500/15 text-cyan-300 border-cyan-500/30',
-  new_product: 'bg-cyan-500/15 text-cyan-300 border-cyan-500/30'
+  matched: 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/35',
+  uncertain: 'bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/35',
+  new: 'bg-cyan-500/15 text-cyan-700 dark:text-cyan-300 border-cyan-500/35',
+  new_product: 'bg-cyan-500/15 text-cyan-700 dark:text-cyan-300 border-cyan-500/35'
 };
+
+function formatScanError(rawError, fallback = 'AI extraction failed') {
+  const text = String(rawError || '').trim();
+  if (!text) return fallback;
+
+  const jsonStart = text.indexOf('{');
+  if (jsonStart >= 0) {
+    try {
+      const parsed = JSON.parse(text.slice(jsonStart));
+      const msg = String(parsed?.error?.message || parsed?.message || '').replace(/\s+/g, ' ').trim();
+      if (msg) {
+        const prefix = text.slice(0, jsonStart).replace(/:\s*$/, '').trim();
+        const combined = prefix ? `${prefix}: ${msg}` : msg;
+        return combined.length > 160 ? `${combined.slice(0, 157)}...` : combined;
+      }
+    } catch {
+      // ignore partial JSON and normalize whitespace below
+    }
+  }
+
+  const normalized = text.replace(/\s+/g, ' ').trim();
+  return normalized.length > 160 ? `${normalized.slice(0, 157)}...` : normalized;
+}
 
 export default function AdminBillScanner() {
   const [suppliers, setSuppliers] = useState([]);
@@ -102,33 +125,37 @@ export default function AdminBillScanner() {
     fetchBills();
   }, [fetchBills]);
 
-  const handleScanUpload = async (e) => {
-    e.preventDefault();
-    if (!selectedFile) {
-      toast.error('Please select a supplier bill image or PDF first');
+  const executeScan = async (fileToScan, supplierIdToUse) => {
+    if (!fileToScan) {
+      toast.error('Please select a supplier bill image or PDF first', { id: 'supplier-bill-scan-error' });
       return;
     }
     setScanning(true);
     try {
       const formData = new FormData();
-      formData.append('bill', selectedFile);
-      if (selectedSupplierId) formData.append('supplierId', selectedSupplierId);
+      formData.append('bill', fileToScan);
+      if (supplierIdToUse) formData.append('supplierId', supplierIdToUse);
 
       const { data } = await scanSupplierBill(formData);
       const bill = data.data;
       hydrateBillForReview(bill);
-      setSelectedFile(null);
       if (bill.extractionStatus === 'failed') {
-        toast.error(bill.extractionError || 'AI extraction failed');
+        toast.error(formatScanError(bill.extractionError), { id: 'supplier-bill-scan-error' });
       } else {
+        setSelectedFile(null);
         toast.success('Bill scanned! Please review matched items before approving.');
       }
       fetchBills();
     } catch (err) {
-      toast.error(err.response?.data?.message || 'Bill scan failed');
+      toast.error(formatScanError(err.response?.data?.message, 'Bill scan failed'), { id: 'supplier-bill-scan-error' });
     } finally {
       setScanning(false);
     }
+  };
+
+  const handleScanUpload = async (e) => {
+    e.preventDefault();
+    await executeScan(selectedFile, selectedSupplierId);
   };
 
   const handleSelectHistoryBill = async (billId) => {
@@ -274,7 +301,7 @@ export default function AdminBillScanner() {
                   type="button"
                   onClick={() => setRejectModalOpen(true)}
                   disabled={committing}
-                  className="px-4 py-2 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 border border-rose-500/30 text-xs font-bold flex items-center gap-1.5"
+                  className="px-4 py-2 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 text-rose-700 dark:text-rose-300 border border-rose-500/35 text-xs font-bold flex items-center gap-1.5"
                 >
                   <FiX /> Reject Bill
                 </button>
@@ -291,17 +318,32 @@ export default function AdminBillScanner() {
           </div>
 
           {activeBill.extractionStatus === 'failed' && (
-            <div className="p-4 rounded-xl bg-rose-500/10 border border-rose-500/30 text-sm text-rose-300 flex items-start gap-2.5">
-              <FiAlertTriangle className="w-5 h-5 flex-shrink-0 mt-0.5" />
-              <div>
-                <p className="font-bold">AI Extraction Failed</p>
-                <p className="text-xs mt-0.5">{activeBill.extractionError}</p>
+            <div className="p-4 rounded-xl bg-rose-500/15 border border-rose-500/40 text-sm text-rose-800 dark:text-rose-200 flex flex-wrap items-start justify-between gap-3">
+              <div className="flex items-start gap-2.5 flex-1 min-w-[200px]">
+                <FiAlertTriangle className="w-5 h-5 flex-shrink-0 mt-0.5 text-rose-700 dark:text-rose-300" />
+                <div>
+                  <p className="font-bold">AI Extraction Failed</p>
+                  <p className="text-xs mt-0.5 text-rose-700 dark:text-rose-200">
+                    {formatScanError(activeBill.extractionError)}
+                  </p>
+                </div>
               </div>
+              {selectedFile && (
+                <button
+                  type="button"
+                  disabled={scanning}
+                  onClick={() => executeScan(selectedFile, selectedSupplierId)}
+                  className="px-3.5 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold flex items-center gap-1.5 disabled:opacity-50 flex-shrink-0"
+                >
+                  <FiRefreshCw className={scanning ? 'animate-spin' : ''} />
+                  {scanning ? 'Retrying...' : 'Retry Scan'}
+                </button>
+              )}
             </div>
           )}
 
           {activeBill.status === 'approved' && activeBill.approvalSummary && (
-            <div className="p-4 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-xs text-emerald-300 flex flex-wrap gap-4">
+            <div className="p-4 rounded-xl bg-emerald-500/15 border border-emerald-500/35 text-xs text-emerald-800 dark:text-emerald-300 flex flex-wrap gap-4">
               <span className="font-bold flex items-center gap-1"><FiCheckCircle /> Committed to Inventory:</span>
               <span>Restocked: <strong>{activeBill.approvalSummary.restockedCount}</strong></span>
               <span>New Products: <strong>{activeBill.approvalSummary.createdCount}</strong></span>
