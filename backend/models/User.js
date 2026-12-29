@@ -1,5 +1,5 @@
 const mongoose = require('mongoose');
-const bcrypt = require('bcryptjs');
+const { hashPassword, verifyPassword, needsPasswordUpgrade } = require('../utils/password');
 
 const userSchema = new mongoose.Schema({
   name: {
@@ -95,18 +95,29 @@ userSchema.index({ customerType: 1, createdAt: -1 });
 userSchema.index({ pendingAmount: -1 });
 userSchema.index({ role: 1, khataLocked: 1 });
 
-// Hash password before saving
+// Hash password before saving with Argon2id (skip if already hashed with Argon2id)
 userSchema.pre('save', async function(next) {
   if (!this.password || !this.isModified('password')) return next();
-  const salt = await bcrypt.genSalt(12);
-  this.password = await bcrypt.hash(this.password, salt);
+  if (this.password.startsWith('$argon2id$')) return next();
+  this.password = await hashPassword(this.password);
   next();
 });
 
-// Compare password method
+// Compare password method (supports Argon2id and legacy bcrypt hashes)
 userSchema.methods.comparePassword = async function(candidatePassword) {
   if (!this.password) return false;
-  return await bcrypt.compare(candidatePassword, this.password);
+  const { matched } = await verifyPassword(candidatePassword, this.password);
+  return matched;
+};
+
+// Verify password and indicate whether legacy hash should be upgraded to Argon2id
+userSchema.methods.verifyPasswordWithUpgrade = async function(candidatePassword) {
+  if (!this.password) return { matched: false, needsUpgrade: false };
+  return verifyPassword(candidatePassword, this.password);
+};
+
+userSchema.methods.needsPasswordUpgrade = function() {
+  return needsPasswordUpgrade(this.password);
 };
 
 module.exports = mongoose.model('User', userSchema);

@@ -6,8 +6,9 @@ const SupplierPayment = require('../models/SupplierPayment');
 const Product = require('../models/Product');
 const { protect, authorize } = require('../middleware/auth');
 const { createAuditLog } = require('../utils/auditLogger');
-const { pickFields, parsePositiveInt, parsePositiveNumber } = require('../utils/security');
+const { pickFields, parsePositiveInt, parsePositiveNumber, parsePagination, escapeRegex, parseObjectId, parseEnum } = require('../utils/security');
 const { clientErrorMessage } = require('../utils/errors');
+const { invalidateCache } = require('../utils/cache');
 
 const SUPPLIER_FIELDS = ['name', 'contactPerson', 'mobile', 'email', 'gstNumber', 'address', 'status'];
 
@@ -27,11 +28,36 @@ router.post('/', async (req, res) => {
   }
 });
 
-// GET /api/suppliers - List suppliers
+// GET /api/suppliers - List suppliers (paginated)
 router.get('/', async (req, res) => {
   try {
-    const suppliers = await Supplier.find().sort('-createdAt');
-    res.json({ success: true, data: suppliers });
+    const { page = 1, limit = 20, search = '' } = req.query;
+    const paging = parsePagination(page, limit, 100);
+    const query = {};
+    if (search) {
+      const safe = escapeRegex(search);
+      query.$or = [
+        { name: { $regex: safe, $options: 'i' } },
+        { contactPerson: { $regex: safe, $options: 'i' } },
+        { mobile: { $regex: safe, $options: 'i' } },
+        { gstNumber: { $regex: safe, $options: 'i' } }
+      ];
+    }
+
+    const [total, suppliers] = await Promise.all([
+      Supplier.countDocuments(query),
+      Supplier.find(query).sort('-createdAt').skip(paging.skip).limit(paging.limit).lean()
+    ]);
+
+    res.json({
+      success: true,
+      data: suppliers,
+      pagination: {
+        total,
+        page: paging.page,
+        pages: Math.max(1, Math.ceil(total / paging.limit))
+      }
+    });
   } catch (error) {
     console.error('❌ suppliers error:', error);
     res.status(500).json({ success: false, message: clientErrorMessage(error) });
@@ -41,7 +67,8 @@ router.get('/', async (req, res) => {
 // POST /api/suppliers/po - Create Purchase Order
 router.post('/po', async (req, res) => {
   try {
-    const { supplierId, items, expectedDelivery, notes } = req.body;
+    const supplierId = parseObjectId(req.body.supplierId, 'supplierId');
+    const { items, expectedDelivery, notes } = req.body;
     if (!Array.isArray(items) || items.length === 0 || items.length > 100) {
       return res.status(400).json({ success: false, message: 'Purchase order requires 1 to 100 items' });
     }
@@ -49,13 +76,18 @@ router.post('/po', async (req, res) => {
     if (!supplier || supplier.status !== 'active') {
       return res.status(404).json({ success: false, message: 'Active supplier not found' });
     }
-    
+
+    // Batch product lookup instead of per-item findById
+    const uniqueProductIds = [...new Set(items.map(i => parseObjectId(i.product, 'product')))];
+    const products = await Product.find({ _id: { $in: uniqueProductIds } }).select('_id name').lean();
+    const productMap = new Map(products.map(p => [String(p._id), p]));
+
     let totalAmount = 0;
     const poItems = [];
     for (const item of items) {
       const quantity = parsePositiveInt(item.quantity, 'quantity');
       const unitPrice = parsePositiveNumber(item.unitPrice, 'unitPrice');
-      const product = await Product.findById(item.product);
+      const product = productMap.get(String(item.product));
       if (!product) return res.status(404).json({ success: false, message: 'Product not found' });
       const total = quantity * unitPrice;
       totalAmount += total;
@@ -75,21 +107,35 @@ router.post('/po', async (req, res) => {
     res.status(201).json({ success: true, data: po });
   } catch (error) {
     console.error('❌ suppliers error:', error);
-    res.status(400).json({ success: false, message: clientErrorMessage(error) });
+    res.status(error.status || 400).json({ success: false, message: clientErrorMessage(error) });
   }
 });
 
 // PUT /api/suppliers/po/:id/receive - Mark PO as received (Updates Inventory)
 router.put('/po/:id/receive', async (req, res) => {
   try {
-    const po = await PurchaseOrder.findById(req.params.id);
+    const poId = parseObjectId(req.params.id, 'poId');
+    const po = await PurchaseOrder.findById(poId);
     if (!po) return res.status(404).json({ success: false, message: 'PO not found' });
     if (po.status === 'received') return res.status(400).json({ success: false, message: 'PO already received' });
     if (po.status === 'cancelled') return res.status(400).json({ success: false, message: 'Cancelled PO cannot be received' });
 
-    // Update stock
+    // Batch stock increments into a single bulkWrite
+    const qtyByProduct = new Map();
     for (const item of po.items) {
-      await Product.findByIdAndUpdate(item.product, { $inc: { stock: item.quantity } });
+      const key = String(item.product);
+      const prev = qtyByProduct.get(key) || { _id: item.product, qty: 0 };
+      prev.qty += item.quantity;
+      qtyByProduct.set(key, prev);
+    }
+    if (qtyByProduct.size > 0) {
+      const bulkOps = Array.from(qtyByProduct.values()).map(({ _id, qty }) => ({
+        updateOne: {
+          filter: { _id },
+          update: { $inc: { stock: qty } }
+        }
+      }));
+      await Product.bulkWrite(bulkOps);
     }
 
     po.status = 'received';
@@ -99,29 +145,56 @@ router.put('/po/:id/receive', async (req, res) => {
     // Update supplier balance
     await Supplier.findByIdAndUpdate(po.supplier, { $inc: { balance: po.totalAmount } });
 
+    await invalidateCache('products', 'dashboard');
     await createAuditLog(req.user._id, 'po_receive', 'purchase_order', po._id, { poNumber: po.poNumber }, req);
     res.json({ success: true, data: po });
   } catch (error) {
     console.error('❌ suppliers error:', error);
-    res.status(400).json({ success: false, message: clientErrorMessage(error) });
+    res.status(error.status || 400).json({ success: false, message: clientErrorMessage(error) });
   }
 });
 
-// GET /api/suppliers/po - List POs
+// GET /api/suppliers/po - List POs (paginated)
 router.get('/po', async (req, res) => {
   try {
-    const pos = await PurchaseOrder.find().populate('supplier', 'name').sort('-createdAt');
-    res.json({ success: true, data: pos });
+    const { page = 1, limit = 20, status } = req.query;
+    const paging = parsePagination(page, limit, 100);
+    const query = {};
+    if (status) {
+      query.status = parseEnum(status, ['ordered', 'received', 'cancelled'], 'status');
+    }
+
+    const [total, pos] = await Promise.all([
+      PurchaseOrder.countDocuments(query),
+      PurchaseOrder.find(query)
+        .populate('supplier', 'name')
+        .sort('-createdAt')
+        .skip(paging.skip)
+        .limit(paging.limit)
+        .lean()
+    ]);
+
+    res.json({
+      success: true,
+      data: pos,
+      pagination: {
+        total,
+        page: paging.page,
+        pages: Math.max(1, Math.ceil(total / paging.limit))
+      }
+    });
   } catch (error) {
     console.error('❌ suppliers error:', error);
-    res.status(500).json({ success: false, message: clientErrorMessage(error) });
+    res.status(error.status || 500).json({ success: false, message: clientErrorMessage(error) });
   }
 });
 
 // POST /api/suppliers/payment - Record payment to supplier
 router.post('/payment', async (req, res) => {
   try {
-    const { supplierId, paymentMethod, referenceNumber, notes, purchaseOrderId } = req.body;
+    const supplierId = parseObjectId(req.body.supplierId, 'supplierId');
+    const purchaseOrderId = req.body.purchaseOrderId ? parseObjectId(req.body.purchaseOrderId, 'purchaseOrderId') : undefined;
+    const { paymentMethod, referenceNumber, notes } = req.body;
     const amount = parsePositiveNumber(req.body.amount, 'amount');
     const supplier = await Supplier.findById(supplierId);
     if (!supplier) return res.status(404).json({ success: false, message: 'Supplier not found' });
@@ -146,7 +219,7 @@ router.post('/payment', async (req, res) => {
     res.status(201).json({ success: true, data: payment });
   } catch (error) {
     console.error('❌ suppliers error:', error);
-    res.status(400).json({ success: false, message: clientErrorMessage(error) });
+    res.status(error.status || 400).json({ success: false, message: clientErrorMessage(error) });
   }
 });
 

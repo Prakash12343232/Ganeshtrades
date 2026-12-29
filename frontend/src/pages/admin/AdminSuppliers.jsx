@@ -2,6 +2,8 @@ import { useState, useEffect } from 'react';
 import { getSuppliers, getPurchaseOrders, createSupplier, createPurchaseOrder, receivePurchaseOrder, createSupplierPayment, getProducts } from '../../services/api';
 import toast from 'react-hot-toast';
 import { FiPlus, FiTruck, FiDollarSign } from 'react-icons/fi';
+import { CardListSkeleton } from '../../components/common/Skeleton';
+import EmptyState from '../../components/common/EmptyState';
 
 export default function AdminSuppliers() {
   const [suppliers, setSuppliers] = useState([]);
@@ -16,15 +18,36 @@ export default function AdminSuppliers() {
   const [poItems, setPoItems] = useState([]);
   const [payForm, setPayForm] = useState({ amount: '', paymentMethod: 'cash', referenceNumber: '', notes: '' });
   const [receivingId, setReceivingId] = useState(null);
+  const [supplierPagination, setSupplierPagination] = useState({ total: 0, page: 1, pages: 1 });
+  const [poPagination, setPoPagination] = useState({ total: 0, page: 1, pages: 1 });
 
-  const fetchData = () => {
-    Promise.all([getSuppliers(), getPurchaseOrders()])
-      .then(([sRes, poRes]) => { setSuppliers(sRes.data.data); setPos(poRes.data.data); })
-      .catch(() => {}).finally(() => setLoading(false));
+  const fetchSuppliers = (nextPage = 1) => {
+    return getSuppliers({ page: nextPage, limit: 20 })
+      .then(sRes => {
+        const rows = sRes.data.data || [];
+        setSuppliers(rows);
+        setSupplierPagination(sRes.data.pagination || { total: rows.length, page: nextPage, pages: 1 });
+      })
+      .catch(() => {});
+  };
+
+  const fetchPos = (nextPage = 1) => {
+    return getPurchaseOrders({ page: nextPage, limit: 20 })
+      .then(poRes => {
+        const rows = poRes.data.data || [];
+        setPos(rows);
+        setPoPagination(poRes.data.pagination || { total: rows.length, page: nextPage, pages: 1 });
+      })
+      .catch(() => {});
+  };
+
+  const fetchData = (sPage = supplierPagination.page, pPage = poPagination.page) => {
+    Promise.all([fetchSuppliers(sPage), fetchPos(pPage)])
+      .finally(() => setLoading(false));
   };
 
   useEffect(() => {
-    fetchData();
+    fetchData(1, 1);
     getProducts({ status: 'all', limit: 500 }).then(res => setProducts(res.data.data)).catch(() => {});
   }, []);
 
@@ -35,7 +58,7 @@ export default function AdminSuppliers() {
       toast.success('Supplier added');
       setShowSupplierModal(false);
       setForm({ name: '', mobile: '', gstNumber: '' });
-      fetchData();
+      fetchData(1, poPagination.page);
     } catch (err) { toast.error(err.response?.data?.message || 'Failed'); }
   };
 
@@ -74,7 +97,7 @@ export default function AdminSuppliers() {
       setShowPOModal(false);
       setPoForm({ supplierId: '', expectedDelivery: '', notes: '' });
       setPoItems([]);
-      fetchData();
+      fetchData(supplierPagination.page, 1);
     } catch (err) { toast.error(err.response?.data?.message || 'Failed'); }
   };
 
@@ -83,7 +106,7 @@ export default function AdminSuppliers() {
     try {
       await receivePurchaseOrder(poId);
       toast.success('PO received — stock updated');
-      fetchData();
+      fetchData(supplierPagination.page, poPagination.page);
     } catch (err) {
       toast.error(err.response?.data?.message || 'Failed');
     } finally {
@@ -104,7 +127,7 @@ export default function AdminSuppliers() {
       toast.success('Payment recorded');
       setShowPaymentModal(null);
       setPayForm({ amount: '', paymentMethod: 'cash', referenceNumber: '', notes: '' });
-      fetchData();
+      fetchData(supplierPagination.page, poPagination.page);
     } catch (err) { toast.error(err.response?.data?.message || 'Failed'); }
   };
 
@@ -118,13 +141,20 @@ export default function AdminSuppliers() {
     return <span className={`text-xs px-2 py-0.5 rounded-full capitalize ${map[status] || 'bg-gray-100 text-gray-700'}`}>{status}</span>;
   };
 
-  if (loading) return <div className="text-center py-10">Loading...</div>;
+  if (loading) {
+    return (
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        <CardListSkeleton count={4} variant="light" />
+        <CardListSkeleton count={4} variant="light" />
+      </div>
+    );
+  }
 
   return (
-    <div className="animate-fadeIn">
+    <div>
       <div className="flex items-center justify-between mb-6 flex-wrap gap-3">
         <h1 className="text-2xl font-bold text-gray-800">Suppliers & POs</h1>
-        <div className="flex gap-3">
+        <div className="flex flex-wrap gap-3">
           <button onClick={() => setShowPOModal(true)} className="flex items-center gap-2 px-4 py-2 bg-blue-600 text-white rounded-xl text-sm font-medium hover:bg-blue-700">
             <FiTruck /> Create PO
           </button>
@@ -135,17 +165,17 @@ export default function AdminSuppliers() {
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        <div className="bg-white rounded-2xl border border-gray-100 p-6">
+        <div className="bg-white rounded-2xl border border-gray-100 p-5 sm:p-6">
           <h2 className="font-bold text-gray-800 mb-4">Suppliers Directory</h2>
           <div className="space-y-3">
             {suppliers.map(s => (
-              <div key={s._id} className="p-4 bg-gray-50 rounded-xl flex justify-between items-center">
-                <div>
-                  <p className="font-medium">{s.name}</p>
+              <div key={s._id} className="p-4 bg-gray-50 rounded-xl flex justify-between items-center gap-3">
+                <div className="min-w-0">
+                  <p className="font-medium truncate">{s.name}</p>
                   <p className="text-xs text-gray-500">📞 {s.mobile} {s.gstNumber && `• GST: ${s.gstNumber}`}</p>
                 </div>
-                <div className="text-right">
-                  <p className="font-bold text-red-600">₹{s.balance}</p>
+                <div className="text-right shrink-0">
+                  <p className="font-bold text-red-600 tabular-nums">₹{s.balance}</p>
                   <div className="flex items-center justify-end gap-2">
                     <p className="text-xs text-gray-400">Balance</p>
                     <button onClick={() => setShowPaymentModal(s)} disabled={s.balance <= 0}
@@ -156,11 +186,37 @@ export default function AdminSuppliers() {
                 </div>
               </div>
             ))}
-            {suppliers.length === 0 && <p className="text-center text-gray-400 py-4">No suppliers found</p>}
+            {suppliers.length === 0 && (
+              <EmptyState
+                variant="light"
+                compact
+                icon={<FiPlus className="w-6 h-6" />}
+                title="No suppliers found"
+                description="Add your wholesale vendors to create purchase orders and track payables."
+                action={{ label: 'Add New Supplier', onClick: () => setShowSupplierModal(true) }}
+              />
+            )}
           </div>
+          {supplierPagination.pages > 1 && (
+            <div className="flex items-center justify-end gap-1 pt-4 mt-4 border-t border-gray-100">
+              <span className="text-xs text-gray-400 mr-2">Page {supplierPagination.page} of {supplierPagination.pages}</span>
+              <button onClick={() => fetchSuppliers(Math.max(1, supplierPagination.page - 1))} disabled={supplierPagination.page <= 1}
+                className="w-8 h-8 rounded-lg text-sm font-medium bg-gray-100 text-gray-600 hover:bg-gray-200 disabled:opacity-40"
+                aria-label="Previous suppliers page">‹</button>
+              {Array.from({ length: supplierPagination.pages }, (_, i) => (
+                <button key={i + 1} onClick={() => fetchSuppliers(i + 1)}
+                  className={`w-8 h-8 rounded-lg text-sm font-medium transition-all ${supplierPagination.page === i + 1 ? 'bg-primary-600 text-white' : 'bg-gray-100 text-gray-600 hover:bg-gray-200'}`}>
+                  {i + 1}
+                </button>
+              ))}
+              <button onClick={() => fetchSuppliers(Math.min(supplierPagination.pages, supplierPagination.page + 1))} disabled={supplierPagination.page >= supplierPagination.pages}
+                className="w-8 h-8 rounded-lg text-sm font-medium bg-gray-100 text-gray-600 hover:bg-gray-200 disabled:opacity-40"
+                aria-label="Next suppliers page">›</button>
+            </div>
+          )}
         </div>
 
-        <div className="bg-white rounded-2xl border border-gray-100 p-6">
+        <div className="bg-white rounded-2xl border border-gray-100 p-5 sm:p-6">
           <h2 className="font-bold text-gray-800 mb-4">Purchase Orders</h2>
           <div className="space-y-3">
             {pos.map(po => (
@@ -171,22 +227,48 @@ export default function AdminSuppliers() {
                     <p className="text-xs text-gray-500">{po.supplier?.name} • {po.items.length} items</p>
                   </div>
                   <div className="text-right">
-                    <p className="font-bold">₹{po.totalAmount}</p>
+                    <p className="font-bold tabular-nums">₹{po.totalAmount}</p>
                     {statusBadge(po.status)}
                   </div>
                 </div>
                 {po.status === 'pending' && (
                   <div className="mt-3 flex justify-end">
                     <button onClick={() => handleReceivePO(po._id)} disabled={receivingId === po._id}
-                      className="flex items-center gap-1 text-xs px-3 py-1.5 bg-green-600 text-white rounded-lg hover:bg-green-700 disabled:opacity-50">
+                      className="flex items-center gap-1 text-xs px-3 py-1.5 min-w-[110px] justify-center bg-green-600 text-white rounded-lg hover:bg-green-700 disabled:opacity-50">
                       <FiTruck /> {receivingId === po._id ? 'Receiving...' : 'Receive PO'}
                     </button>
                   </div>
                 )}
               </div>
             ))}
-            {pos.length === 0 && <p className="text-center text-gray-400 py-4">No purchase orders found</p>}
+            {pos.length === 0 && (
+              <EmptyState
+                variant="light"
+                compact
+                icon={<FiTruck className="w-6 h-6" />}
+                title="No purchase orders found"
+                description="Create a purchase order to replenish inventory from your suppliers."
+                action={{ label: 'Create PO', onClick: () => setShowPOModal(true) }}
+              />
+            )}
           </div>
+          {poPagination.pages > 1 && (
+            <div className="flex items-center justify-end gap-1 pt-4 mt-4 border-t border-gray-100">
+              <span className="text-xs text-gray-400 mr-2">Page {poPagination.page} of {poPagination.pages}</span>
+              <button onClick={() => fetchPos(Math.max(1, poPagination.page - 1))} disabled={poPagination.page <= 1}
+                className="w-8 h-8 rounded-lg text-sm font-medium bg-gray-100 text-gray-600 hover:bg-gray-200 disabled:opacity-40"
+                aria-label="Previous POs page">‹</button>
+              {Array.from({ length: poPagination.pages }, (_, i) => (
+                <button key={i + 1} onClick={() => fetchPos(i + 1)}
+                  className={`w-8 h-8 rounded-lg text-sm font-medium transition-all ${poPagination.page === i + 1 ? 'bg-primary-600 text-white' : 'bg-gray-100 text-gray-600 hover:bg-gray-200'}`}>
+                  {i + 1}
+                </button>
+              ))}
+              <button onClick={() => fetchPos(Math.min(poPagination.pages, poPagination.page + 1))} disabled={poPagination.page >= poPagination.pages}
+                className="w-8 h-8 rounded-lg text-sm font-medium bg-gray-100 text-gray-600 hover:bg-gray-200 disabled:opacity-40"
+                aria-label="Next POs page">›</button>
+            </div>
+          )}
         </div>
       </div>
 

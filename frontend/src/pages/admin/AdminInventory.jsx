@@ -1,10 +1,13 @@
 import { useState, useEffect, useCallback } from 'react';
 import { getLowStock, getProducts, updateStock } from '../../services/api';
 import toast from 'react-hot-toast';
-import { FiAlertTriangle, FiSearch, FiUploadCloud } from 'react-icons/fi';
+import { FiAlertTriangle, FiSearch, FiUploadCloud, FiCheckCircle, FiPackage } from 'react-icons/fi';
 import ProductImage from '../../components/common/ProductImage';
 import DataImportWizard from '../../components/admin/DataImportWizard';
+import { CardListSkeleton, TableSkeleton } from '../../components/common/Skeleton';
+import EmptyState from '../../components/common/EmptyState';
 import { formatWeight } from '../../utils/quantity';
+import { useDebounce } from '../../utils/useDebounce';
 
 const STOCK_ACTIONS = [
   { value: 'add', label: 'Add', color: 'bg-green-100 text-green-700 hover:bg-green-200' },
@@ -14,31 +17,44 @@ const STOCK_ACTIONS = [
 
 export default function AdminInventory() {
   const [lowStock, setLowStock] = useState([]);
+  const [lowStockPagination, setLowStockPagination] = useState({ total: 0, page: 1, pages: 1 });
   const [products, setProducts] = useState([]);
+  const [pagination, setPagination] = useState({ total: 0, page: 1, pages: 1 });
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
+  const debouncedSearch = useDebounce(search, 300);
   const [stockInputs, setStockInputs] = useState({});
   const [showImportWizard, setShowImportWizard] = useState(false);
 
-  const fetchLowStock = () => {
-    getLowStock().then(res => setLowStock(res.data.data)).catch(() => {});
-  };
-
-  const fetchAll = useCallback(() => {
-    const params = { limit: 100, status: 'all', sort: 'name' };
-    if (search.trim()) params.search = search.trim();
-    return getProducts(params)
-      .then(res => setProducts(res.data.data))
-      .catch(() => {})
-      .finally(() => setLoading(false));
-  }, [search]);
-
-  useEffect(() => {
-    fetchLowStock();
+  const fetchLowStock = useCallback((nextPage = 1) => {
+    getLowStock({ page: nextPage, limit: 20 })
+      .then(res => {
+        const items = res.data.data || [];
+        setLowStock(items);
+        setLowStockPagination(res.data.pagination || { total: items.length, page: nextPage, pages: 1 });
+      })
+      .catch(() => {});
   }, []);
 
+  const fetchAll = useCallback((nextPage = 1) => {
+    const params = { page: nextPage, limit: 25, status: 'all', sort: 'name' };
+    if (debouncedSearch.trim()) params.search = debouncedSearch.trim();
+    return getProducts(params)
+      .then(res => {
+        const items = res.data.data || [];
+        setProducts(items);
+        setPagination(res.data.pagination || { total: items.length, page: nextPage, pages: 1 });
+      })
+      .catch(() => {})
+      .finally(() => setLoading(false));
+  }, [debouncedSearch]);
+
   useEffect(() => {
-    fetchAll();
+    fetchLowStock(1);
+  }, [fetchLowStock]);
+
+  useEffect(() => {
+    fetchAll(1);
   }, [fetchAll]);
 
   const doStockUpdate = async (id, amount, action, isLoose = false) => {
@@ -48,8 +64,8 @@ export default function AdminInventory() {
         : { stock: amount, action });
       toast.success('Stock updated');
       setStockInputs(prev => ({ ...prev, [id]: '' }));
-      fetchLowStock();
-      fetchAll();
+      fetchLowStock(lowStockPagination.page);
+      fetchAll(pagination.page);
     } catch (err) {
       toast.error(err?.response?.data?.message || 'Failed');
     }
@@ -74,7 +90,7 @@ export default function AdminInventory() {
   const getInput = (id) => stockInputs[id] || '';
 
   return (
-    <div className="animate-fadeIn">
+    <div>
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
         <h1 className="text-2xl font-bold text-gray-800">Inventory Management</h1>
         <button
@@ -88,22 +104,32 @@ export default function AdminInventory() {
 
       <div className="bg-gradient-to-r from-orange-500 to-red-500 rounded-2xl p-6 text-white mb-6">
         <div className="flex items-center gap-3">
-          <FiAlertTriangle className="w-8 h-8" />
+          <FiAlertTriangle className="w-8 h-8 shrink-0" />
           <div>
             <h2 className="text-xl font-bold">Low Stock Alerts</h2>
-            <p className="text-orange-100">{lowStock.length} products need restocking</p>
+            <p className="text-orange-100">{lowStockPagination.total || lowStock.length} products need restocking</p>
           </div>
         </div>
       </div>
 
-      {loading ? <div className="text-center py-10">Loading...</div> : (
+      {loading ? (
+        <div className="space-y-6">
+          <CardListSkeleton count={3} variant="light" />
+          <TableSkeleton rows={6} cols={5} variant="light" />
+        </div>
+      ) : (
         <>
           <div className="space-y-4 mb-8">
             {lowStock.length === 0 ? (
-              <div className="bg-white rounded-2xl border border-gray-100 p-10 text-center">
-                <span className="text-5xl mb-4 block">✅</span>
-                <p className="text-gray-500 text-lg">All products are well-stocked!</p>
-              </div>
+              <EmptyState
+                variant="light"
+                compact
+                icon={<FiCheckCircle className="w-6 h-6" />}
+                title="All products are well-stocked!"
+                description="No items are currently below their minimum stock threshold."
+                action={{ label: 'Bulk Update Stock', onClick: () => setShowImportWizard(true) }}
+                secondaryAction={{ label: 'Manage Catalog', to: '/admin/products' }}
+              />
             ) : (
               lowStock.map(product => {
                 const isLoose = Boolean(product.allowLooseSelling);
@@ -148,6 +174,32 @@ export default function AdminInventory() {
                   </div>
                 );
               })
+            )}
+            {lowStockPagination.pages > 1 && (
+              <div className="flex items-center justify-end gap-1 pt-2">
+                <span className="text-xs text-gray-400 mr-2">Page {lowStockPagination.page} of {lowStockPagination.pages}</span>
+                <button
+                  onClick={() => fetchLowStock(Math.max(1, lowStockPagination.page - 1))}
+                  disabled={lowStockPagination.page <= 1}
+                  className="w-8 h-8 rounded-lg text-sm font-medium bg-gray-100 text-gray-600 hover:bg-gray-200 disabled:opacity-40"
+                  aria-label="Previous low stock page"
+                >‹</button>
+                {Array.from({ length: lowStockPagination.pages }, (_, i) => (
+                  <button
+                    key={i + 1}
+                    onClick={() => fetchLowStock(i + 1)}
+                    className={`w-8 h-8 rounded-lg text-sm font-medium transition-all ${lowStockPagination.page === i + 1 ? 'bg-primary-600 text-white' : 'bg-gray-100 text-gray-600 hover:bg-gray-200'}`}
+                  >
+                    {i + 1}
+                  </button>
+                ))}
+                <button
+                  onClick={() => fetchLowStock(Math.min(lowStockPagination.pages, lowStockPagination.page + 1))}
+                  disabled={lowStockPagination.page >= lowStockPagination.pages}
+                  className="w-8 h-8 rounded-lg text-sm font-medium bg-gray-100 text-gray-600 hover:bg-gray-200 disabled:opacity-40"
+                  aria-label="Next low stock page"
+                >›</button>
+              </div>
             )}
           </div>
 
@@ -228,10 +280,49 @@ export default function AdminInventory() {
                       </tr>
                     );
                   })}
-                  {products.length === 0 && <tr><td colSpan="5" className="text-center py-6 text-gray-400">No products found</td></tr>}
+                  {products.length === 0 && (
+                    <tr>
+                      <td colSpan="5" className="p-4">
+                        <EmptyState
+                          variant="light"
+                          compact
+                          icon={<FiPackage />}
+                          title="No products found"
+                          description="Try clearing your search term or import products from CSV/Excel."
+                          action={search ? { label: 'Clear Search', onClick: () => setSearch('') } : { label: 'Bulk Import', onClick: () => setShowImportWizard(true) }}
+                        />
+                      </td>
+                    </tr>
+                  )}
                 </tbody>
               </table>
             </div>
+            {pagination.pages > 1 && (
+              <div className="flex items-center justify-end gap-1 px-4 py-3 border-t border-gray-100">
+                <span className="text-xs text-gray-400 mr-2">Page {pagination.page} of {pagination.pages}</span>
+                <button
+                  onClick={() => fetchAll(Math.max(1, pagination.page - 1))}
+                  disabled={pagination.page <= 1}
+                  className="w-8 h-8 rounded-lg text-sm font-medium bg-gray-100 text-gray-600 hover:bg-gray-200 disabled:opacity-40"
+                  aria-label="Previous page"
+                >‹</button>
+                {Array.from({ length: pagination.pages }, (_, i) => (
+                  <button
+                    key={i + 1}
+                    onClick={() => fetchAll(i + 1)}
+                    className={`w-8 h-8 rounded-lg text-sm font-medium transition-all ${pagination.page === i + 1 ? 'bg-primary-600 text-white' : 'bg-gray-100 text-gray-600 hover:bg-gray-200'}`}
+                  >
+                    {i + 1}
+                  </button>
+                ))}
+                <button
+                  onClick={() => fetchAll(Math.min(pagination.pages, pagination.page + 1))}
+                  disabled={pagination.page >= pagination.pages}
+                  className="w-8 h-8 rounded-lg text-sm font-medium bg-gray-100 text-gray-600 hover:bg-gray-200 disabled:opacity-40"
+                  aria-label="Next page"
+                >›</button>
+              </div>
+            )}
           </div>
         </>
       )}
@@ -242,8 +333,8 @@ export default function AdminInventory() {
         onClose={() => setShowImportWizard(false)}
         initialType="inventory"
         onImportSuccess={() => {
-          fetchLowStock();
-          fetchAll();
+          fetchLowStock(1);
+          fetchAll(1);
         }}
       />
     </div>

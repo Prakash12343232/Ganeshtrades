@@ -8,11 +8,14 @@ const Payment = require('../models/Payment');
 const Expense = require('../models/Expense');
 const PurchaseOrder = require('../models/PurchaseOrder');
 const { protect, authorize } = require('../middleware/auth');
+const { reportExportLimiter } = require('../middleware/rateLimiters');
 const { safeSpreadsheetCell } = require('../utils/security');
 const { clientErrorMessage } = require('../utils/errors');
 
+router.use(protect, authorize('admin', 'manager'), reportExportLimiter);
+
 // GET /api/reports/sales
-router.get('/sales', protect, authorize('admin', 'manager'), async (req, res) => {
+router.get('/sales', async (req, res) => {
   try {
     const { period = 'daily', startDate, endDate } = req.query;
     let start, end = new Date();
@@ -45,7 +48,7 @@ router.get('/sales', protect, authorize('admin', 'manager'), async (req, res) =>
 });
 
 // GET /api/reports/profit-loss
-router.get('/profit-loss', protect, authorize('admin', 'manager'), async (req, res) => {
+router.get('/profit-loss', async (req, res) => {
   try {
     // BUG-08 fix: validate date inputs
     const startRaw = req.query.startDate || new Date(new Date().setMonth(new Date().getMonth() - 1)).toISOString();
@@ -81,7 +84,7 @@ router.get('/profit-loss', protect, authorize('admin', 'manager'), async (req, r
 });
 
 // GET /api/reports/export/orders
-router.get('/export/orders', protect, authorize('admin', 'manager'), async (req, res) => {
+router.get('/export/orders', async (req, res) => {
   try {
     const orders = await Order.find().populate('user', 'name mobile customerType').sort('-createdAt').limit(500);
     const workbook = new ExcelJS.Workbook();
@@ -117,7 +120,7 @@ router.get('/export/orders', protect, authorize('admin', 'manager'), async (req,
 });
 
 // GET /api/reports/export/products
-router.get('/export/products', protect, authorize('admin', 'manager'), async (req, res) => {
+router.get('/export/products', async (req, res) => {
   try {
     const products = await Product.find({ status: { $ne: 'inactive' } }).sort('name');
     const workbook = new ExcelJS.Workbook();

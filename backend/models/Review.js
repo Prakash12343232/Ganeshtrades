@@ -39,7 +39,11 @@ const reviewSchema = new mongoose.Schema({
   helpfulCount: {
     type: Number,
     default: 0
-  }
+  },
+  helpfulVoters: [{
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'User'
+  }]
 }, {
   timestamps: true
 });

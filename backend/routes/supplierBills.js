@@ -7,11 +7,13 @@ const Product = require('../models/Product');
 const PurchaseOrder = require('../models/PurchaseOrder');
 const Notification = require('../models/Notification');
 const { protect, authorize } = require('../middleware/auth');
+const { billScanLimiter } = require('../middleware/rateLimiters');
 const { billUpload, validateBillMagicBytes } = require('../middleware/billUpload');
 const { createAuditLog } = require('../utils/auditLogger');
 const { withTransaction } = require('../utils/transaction');
 const { parsePagination } = require('../utils/security');
 const { clientErrorMessage } = require('../utils/errors');
+const { invalidateCache } = require('../utils/cache');
 const {
   round2,
   normalizeUnit,
@@ -63,7 +65,7 @@ function handleBillUploadMiddleware(req, res, next) {
 }
 
 // POST /api/supplier-bills/scan - Upload and AI-scan a supplier bill (image or PDF)
-router.post('/scan', protect, authorize('admin', 'manager'), handleBillUploadMiddleware, async (req, res) => {
+router.post('/scan', protect, authorize('admin', 'manager'), billScanLimiter, handleBillUploadMiddleware, async (req, res) => {
   try {
     if (!req.file || !req.file.buffer) {
       return res.status(400).json({ success: false, message: 'Please upload a supplier bill (PDF, JPG, PNG, or WebP).' });
@@ -93,6 +95,40 @@ router.post('/scan', protect, authorize('admin', 'manager'), handleBillUploadMid
         code: 'DUPLICATE_BILL',
         existingBillId: existingByHash._id,
         message: `Duplicate bill detected: this exact file was already scanned (${existingByHash.status.replace('_', ' ')}).`
+      });
+    }
+
+    if (req.query.async === 'true' || req.body?.async === 'true' || req.body?.async === true) {
+      const { enqueueJob } = require('../services/jobQueue');
+      const bucket = new mongoose.mongo.GridFSBucket(mongoose.connection.db, { bucketName: 'supplier_bills' });
+      const uploadStream = bucket.openUploadStream(req.file.originalname || 'bill', {
+        contentType: detectedMime,
+        metadata: { fileHash, uploadedBy: req.user._id, uploadedAt: new Date() }
+      });
+      await new Promise((resolve, reject) => {
+        uploadStream.on('error', reject);
+        uploadStream.on('finish', resolve);
+        uploadStream.end(req.file.buffer);
+      });
+
+      const { job } = await enqueueJob(
+        'supplier_bill_ocr',
+        {
+          billFileId: String(uploadStream.id),
+          mimeType: detectedMime,
+          originalName: req.file.originalname || 'bill',
+          fileHash,
+          supplierId: supplierId ? String(supplierId) : null,
+          uploadedBy: String(req.user._id)
+        },
+        { maxAttempts: 3, backoffMs: 3000, createdBy: req.user._id }
+      );
+
+      return res.status(202).json({
+        success: true,
+        queued: true,
+        message: 'Supplier bill queued for background OCR processing.',
+        job
       });
     }
 
@@ -337,7 +373,22 @@ router.post('/:id/approve', protect, authorize('admin'), async (req, res) => {
       }
 
       // Pre-validate all items & supplier before claiming the bill or mutating inventory
-      const prefetchedProducts = new Map();
+      const restockProductIds = [...new Set(
+        itemsToProcess
+          .filter((item) => {
+            const action = ['restock', 'create_new', 'skip'].includes(item.recommendedAction) ? item.recommendedAction : 'skip';
+            const qty = Math.max(0, Number(item.quantityPurchased) || 0);
+            return action === 'restock' && qty > 0 && item.matchedProduct && mongoose.Types.ObjectId.isValid(item.matchedProduct);
+          })
+          .map((item) => String(item.matchedProduct))
+      )];
+      const prefetchQuery = restockProductIds.length
+        ? Product.find({ _id: { $in: restockProductIds } })
+        : null;
+      if (prefetchQuery && session) prefetchQuery.session(session);
+      const fetchedProducts = prefetchQuery ? await prefetchQuery : [];
+      const prefetchedProducts = new Map(fetchedProducts.map((p) => [String(p._id), p]));
+
       let hasCommitItems = false;
       for (let idx = 0; idx < itemsToProcess.length; idx++) {
         const item = itemsToProcess[idx];
@@ -352,16 +403,9 @@ router.post('/:id/approve', protect, authorize('admin'), async (req, res) => {
           if (!item.matchedProduct || !mongoose.Types.ObjectId.isValid(item.matchedProduct)) {
             throw httpError(400, `Line ${idx + 1} (${item.rawName}): matched product is required for restock.`);
           }
-          const prodKey = String(item.matchedProduct);
-          let product = prefetchedProducts.get(prodKey);
+          const product = prefetchedProducts.get(String(item.matchedProduct));
           if (!product) {
-            const prodQuery = Product.findById(item.matchedProduct);
-            if (session) prodQuery.session(session);
-            product = await prodQuery;
-            if (!product) {
-              throw httpError(404, `Matched product for "${item.rawName}" no longer exists.`);
-            }
-            prefetchedProducts.set(prodKey, product);
+            throw httpError(404, `Matched product for "${item.rawName}" no longer exists.`);
           }
           if (product.allowLooseSelling || item.isLooseRestock) {
             const gramsToAdd = Math.max(
@@ -422,6 +466,8 @@ router.post('/:id/approve', protect, authorize('admin'), async (req, res) => {
       let totalCommittedAmount = 0;
       const poItems = [];
       const updatedItemsSnapshot = [];
+      const touchedRestockIds = new Set();
+      const pendingNewItems = [];
 
       for (let idx = 0; idx < itemsToProcess.length; idx++) {
         const item = itemsToProcess[idx];
@@ -463,7 +509,7 @@ router.post('/:id/approve', protect, authorize('admin'), async (req, res) => {
             priceUpdatedCount += 1;
           }
 
-          await product.save(session ? { session } : undefined);
+          touchedRestockIds.add(String(product._id));
           restockedCount += 1;
           poItems.push({
             product: product._id,
@@ -484,7 +530,7 @@ router.post('/:id/approve', protect, authorize('admin'), async (req, res) => {
           const wholesalePrice = round2(item.suggestedWholesalePrice || purchasePrice || sellingPrice);
           const customImg = safeImageUrl(item.customImageUrl || item.imageSearch?.imageUrl);
 
-          const [createdProduct] = await Product.create([{
+          const payload = {
             name: item.packSize && !newName.toLowerCase().includes(item.packSize.toLowerCase())
               ? `${newName} ${item.packSize}`.trim()
               : newName,
@@ -497,23 +543,70 @@ router.post('/:id/approve', protect, authorize('admin'), async (req, res) => {
             image: customImg,
             images: customImg ? [customImg] : [],
             status: qty > 0 ? 'active' : 'out_of_stock'
-          }], sessionOptions(session));
+          };
 
-          createdCount += 1;
+          const poIndex = poItems.length;
           poItems.push({
-            product: createdProduct._id,
-            name: createdProduct.name,
+            product: null,
+            name: payload.name,
             quantity: Math.max(1, Math.round(qty)),
             unitPrice: purchasePrice,
             total: lineCost
           });
+          const snapshotIndex = updatedItemsSnapshot.length;
           updatedItemsSnapshot.push({
             ...item,
             lineIndex: item.lineIndex || idx + 1,
             recommendedAction: 'create_new',
-            matchedProduct: createdProduct._id
+            matchedProduct: null
+          });
+          pendingNewItems.push({ payload, poIndex, snapshotIndex });
+          createdCount += 1;
+        }
+      }
+
+      if (touchedRestockIds.size > 0) {
+        const restockBulkOps = [];
+        for (const prodId of touchedRestockIds) {
+          const product = prefetchedProducts.get(prodId);
+          const outOfStock = product.allowLooseSelling
+            ? !(product.stockGrams > 0)
+            : Number(product.stock || 0) === 0;
+          const nextStatus = outOfStock
+            ? 'out_of_stock'
+            : (product.status === 'out_of_stock' ? 'active' : product.status);
+
+          const setFields = {
+            stock: product.stock,
+            stockGrams: product.stockGrams,
+            price: product.price,
+            status: nextStatus
+          };
+          if (product.wholesalePrice !== undefined) {
+            setFields.wholesalePrice = product.wholesalePrice;
+          }
+
+          restockBulkOps.push({
+            updateOne: {
+              filter: { _id: product._id },
+              update: { $set: setFields }
+            }
           });
         }
+        await Product.bulkWrite(restockBulkOps, sessionOptions(session));
+      }
+
+      if (pendingNewItems.length > 0) {
+        const createdProducts = await Product.insertMany(
+          pendingNewItems.map((entry) => entry.payload),
+          sessionOptions(session)
+        );
+        pendingNewItems.forEach((entry, i) => {
+          const created = createdProducts[i];
+          poItems[entry.poIndex].product = created._id;
+          poItems[entry.poIndex].name = created.name;
+          updatedItemsSnapshot[entry.snapshotIndex].matchedProduct = created._id;
+        });
       }
 
       let purchaseOrderId;
@@ -561,6 +654,8 @@ router.post('/:id/approve', protect, authorize('admin'), async (req, res) => {
       link: '/admin/bill-scanner',
       metadata: { billId: result._id, summary: result.approvalSummary }
     });
+
+    await invalidateCache('products', 'dashboard');
 
     await createAuditLog(
       req.user._id,

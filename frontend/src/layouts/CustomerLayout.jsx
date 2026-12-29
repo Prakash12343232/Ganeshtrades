@@ -7,8 +7,10 @@ import { FiShoppingCart, FiUser, FiMenu, FiX, FiHome, FiPackage, FiLogOut, FiLog
 import { FaWhatsapp } from 'react-icons/fa';
 import ThemeToggle from '../components/common/ThemeToggle';
 import MobileBottomNav from '../components/common/MobileBottomNav';
+import PageTransition from '../components/common/PageTransition';
 import logoImg from '../assets/logo.png';
 import logoIcon from '../assets/logo-icon.png';
+import toast from 'react-hot-toast';
 
 export default function CustomerLayout() {
   const { user, logout } = useAuth();
@@ -39,23 +41,38 @@ export default function CustomerLayout() {
   }, [fetchNotifs]);
 
   const handleMarkRead = async (n) => {
+    if (n.link) {
+      navigate(n.link);
+      setNotifOpen(false);
+    }
+    if (n.isRead) return;
+
+    const prevNotifications = notifications;
+    const prevUnread = unreadCount;
+    setNotifications(prev => prev.map(item => (item._id === n._id ? { ...item, isRead: true } : item)));
+    setUnreadCount(prev => Math.max(0, prev - 1));
     try {
-      if (!n.isRead) {
-        await markRead(n._id);
-        fetchNotifs();
-      }
-      if (n.link) {
-        navigate(n.link);
-        setNotifOpen(false);
-      }
-    } catch {}
+      await markRead(n._id);
+    } catch {
+      setNotifications(prevNotifications);
+      setUnreadCount(prevUnread);
+      toast.error('Could not mark notification as read');
+    }
   };
 
   const handleMarkAllRead = async () => {
+    if (unreadCount === 0) return;
+    const prevNotifications = notifications;
+    const prevUnread = unreadCount;
+    setNotifications(prev => prev.map(item => ({ ...item, isRead: true })));
+    setUnreadCount(0);
     try {
       await markAllRead();
-      fetchNotifs();
-    } catch {}
+    } catch {
+      setNotifications(prevNotifications);
+      setUnreadCount(prevUnread);
+      toast.error('Could not mark all notifications as read');
+    }
   };
 
   const isActive = (path) => location.pathname === path;
@@ -80,10 +97,12 @@ export default function CustomerLayout() {
           <div className="flex items-center justify-between h-16">
             {/* Logo */}
             <Link to="/" className="flex items-center gap-2 group rounded-xl focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-500">
-              <div className="w-11 h-11 rounded-xl flex items-center justify-center">
+              <div className="w-11 h-11 rounded-xl flex items-center justify-center flex-shrink-0">
                 <img
                   src={logoIcon}
                   alt="Ganesh Trades Logo"
+                  width={36}
+                  height={36}
                   className="w-9 h-9 object-contain group-hover:scale-110 transition-transform duration-200"
                 />
               </div>
@@ -113,6 +132,7 @@ export default function CustomerLayout() {
                 <div className="relative">
                   <button
                     onClick={() => setNotifOpen(!notifOpen)}
+                    aria-label="Notifications"
                     className="p-2 text-slate-700 dark:text-slate-300 hover:text-mint-600 dark:hover:text-mint-400 hover:bg-slate-100 dark:hover:bg-navy-800 rounded-xl transition-colors relative"
                     id="notif-bell-btn"
                   >
@@ -126,14 +146,14 @@ export default function CustomerLayout() {
 
                   {/* Notification Dropdown */}
                   {notifOpen && (
-                    <div className="absolute right-0 mt-2 w-80 sm:w-96 bg-white dark:bg-navy-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-navy-700 overflow-hidden z-50 animate-fadeIn">
+                    <div className="absolute right-0 mt-2 w-[calc(100vw-2rem)] sm:w-96 max-w-sm bg-white dark:bg-navy-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-navy-700 overflow-hidden z-50 animate-fadeIn">
                       <div className="p-4 bg-slate-50 dark:bg-navy-850 border-b border-slate-200 dark:border-navy-700 text-slate-900 dark:text-white flex items-center justify-between">
                         <div className="flex items-center gap-2">
                           <FiBell className="text-mint-600 dark:text-mint-400" />
                           <h3 className="font-bold text-sm">Notifications</h3>
                         </div>
                         {unreadCount > 0 && (
-                          <button onClick={handleMarkAllRead} className="text-xs text-mint-600 dark:text-mint-400 hover:underline flex items-center gap-1">
+                          <button onClick={handleMarkAllRead} className="text-xs text-mint-600 dark:text-mint-400 hover:underline flex items-center gap-1 min-h-[1.75rem]">
                             <FiCheck /> Mark all read
                           </button>
                         )}
@@ -141,7 +161,17 @@ export default function CustomerLayout() {
 
                       <div className="max-h-80 overflow-y-auto divide-y divide-slate-100 dark:divide-navy-800/60">
                         {notifications.length === 0 ? (
-                          <div className="p-6 text-center text-slate-500 dark:text-slate-400 text-sm">No notifications</div>
+                          <div className="p-6 text-center space-y-2">
+                            <p className="text-sm font-semibold text-slate-700 dark:text-slate-200">You&apos;re all caught up</p>
+                            <p className="text-xs text-slate-500 dark:text-slate-400">Order alerts and updates will appear here.</p>
+                            <Link
+                              to="/products"
+                              onClick={() => setNotifOpen(false)}
+                              className="inline-block mt-1 px-3 py-1.5 rounded-lg bg-mint-500/15 text-mint-600 dark:text-mint-400 text-xs font-semibold hover:bg-mint-500/25"
+                            >
+                              Browse Products
+                            </Link>
+                          </div>
                         ) : (
                           notifications.map(n => (
                             <div
@@ -168,7 +198,7 @@ export default function CustomerLayout() {
               )}
 
               {/* Cart Button */}
-              <Link to="/cart" className="relative p-2 text-slate-700 dark:text-slate-300 hover:text-mint-600 dark:hover:text-mint-400 hover:bg-slate-100 dark:hover:bg-navy-800 rounded-xl transition-colors" id="cart-button">
+              <Link to="/cart" aria-label="Shopping Cart" className="relative p-2 text-slate-700 dark:text-slate-300 hover:text-mint-600 dark:hover:text-mint-400 hover:bg-slate-100 dark:hover:bg-navy-800 rounded-xl transition-colors" id="cart-button">
                 <FiShoppingCart className="w-5 h-5" />
                 {totalItems > 0 && (
                   <span className="absolute -top-1 -right-1 w-5 h-5 bg-mint-500 text-navy-950 text-xs font-extrabold rounded-full flex items-center justify-center animate-pulse-glow">
@@ -187,7 +217,7 @@ export default function CustomerLayout() {
                       Dashboard
                     </Link>
                   )}
-                  <button onClick={handleLogout} className="p-2 text-slate-500 dark:text-slate-400 hover:text-red-500 hover:bg-slate-100 dark:hover:bg-navy-800 rounded-xl transition-colors">
+                  <button onClick={handleLogout} aria-label="Logout" className="p-2 text-slate-500 dark:text-slate-400 hover:text-red-500 hover:bg-slate-100 dark:hover:bg-navy-800 rounded-xl transition-colors">
                     <FiLogOut className="w-4 h-4" />
                   </button>
                 </div>
@@ -197,7 +227,7 @@ export default function CustomerLayout() {
                 </Link>
               )}
 
-              <button onClick={() => setMenuOpen(!menuOpen)} className="md:hidden p-2 text-slate-700 dark:text-slate-300 hover:text-mint-600 dark:hover:text-mint-400">
+              <button onClick={() => setMenuOpen(!menuOpen)} aria-label="Toggle menu" className="md:hidden p-2 text-slate-700 dark:text-slate-300 hover:text-mint-600 dark:hover:text-mint-400">
                 {menuOpen ? <FiX className="w-6 h-6" /> : <FiMenu className="w-6 h-6" />}
               </button>
             </div>
@@ -240,11 +270,13 @@ export default function CustomerLayout() {
 
       {/* Main Content */}
       <main className="customer-main max-w-7xl mx-auto px-4 sm:px-6 py-8 flex-1 w-full">
-        <Outlet />
+        <PageTransition>
+          <Outlet />
+        </PageTransition>
       </main>
 
       {/* WhatsApp Button */}
-      <a href="https://wa.me/918010412539?text=Hi%20Ganesh%20Trades!" target="_blank" rel="noopener noreferrer"
+      <a href="https://wa.me/918010412539?text=Hi%20Ganesh%20Trades!" target="_blank" rel="noopener noreferrer" aria-label="Chat on WhatsApp"
         className="customer-whatsapp fixed bottom-6 right-6 w-14 h-14 bg-emerald-500 text-white rounded-full flex items-center justify-center shadow-2xl hover:bg-emerald-400 hover:scale-110 transition-all z-50 border border-mint-400/40 shadow-mint-500/20" id="whatsapp-button">
         <FaWhatsapp className="w-7 h-7" />
       </a>
@@ -258,6 +290,8 @@ export default function CustomerLayout() {
                 <img
                   src={logoImg}
                   alt="Ganesh Trades Logo"
+                  width={56}
+                  height={56}
                   className="w-14 h-14 object-contain drop-shadow-[0_2px_12px_rgba(16,185,129,0.35)]"
                 />
               </div>

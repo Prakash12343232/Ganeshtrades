@@ -77,7 +77,7 @@ export default function ForgotPassword() {
       <div className="absolute -top-32 -left-32 w-96 h-96 bg-mint-500/10 rounded-full blur-3xl pointer-events-none" />
       <div className="absolute -bottom-32 -right-32 w-96 h-96 bg-mint-500/5 dark:bg-navy-800/30 rounded-full blur-3xl pointer-events-none" />
 
-      <div className="w-full max-w-md animate-fadeIn relative z-10 my-8">
+      <div className="w-full max-w-md gt-page-transition relative z-10 my-8">
         <div className="text-center mb-8">
           <div className="w-20 h-20 bg-white/95 dark:bg-navy-900/90 backdrop-blur-xl rounded-2xl flex items-center justify-center mx-auto mb-4 border border-mint-500/30 shadow-xl shadow-mint-500/5">
             <FiLock className="text-3xl text-mint-600 dark:text-mint-400" />

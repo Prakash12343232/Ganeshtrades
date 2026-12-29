@@ -10,6 +10,9 @@ import {
 } from '../../services/api';
 import toast from 'react-hot-toast';
 import { FiDollarSign, FiLock, FiUnlock, FiSearch, FiClock, FiShield, FiX } from 'react-icons/fi';
+import { CardListSkeleton, TableSkeleton } from '../../components/common/Skeleton';
+import EmptyState from '../../components/common/EmptyState';
+import { useDebounce } from '../../utils/useDebounce';
 
 export default function AdminCredit() {
   const [activeTab, setActiveTab] = useState('accounts'); // 'accounts' | 'control' | 'history'
@@ -27,6 +30,7 @@ export default function AdminCredit() {
   const [khataSummary, setKhataSummary] = useState(null);
   const [khataPagination, setKhataPagination] = useState({ total: 0, page: 1, pages: 1 });
   const [khataSearch, setKhataSearch] = useState('');
+  const debouncedKhataSearch = useDebounce(khataSearch, 300);
   const [khataStatusFilter, setKhataStatusFilter] = useState('all');
   const [khataTypeFilter, setKhataTypeFilter] = useState('');
   const [khataLoading, setKhataLoading] = useState(false);
@@ -52,12 +56,13 @@ export default function AdminCredit() {
     }).catch(() => {}).finally(() => setLoading(false));
   }, []);
 
-  const fetchKhataControl = useCallback(async (nextPage = 1) => {
+  const fetchKhataControl = useCallback(async (nextPage = 1, overrideSearch) => {
     if (typeof getKhataCustomers !== 'function') return;
     setKhataLoading(true);
     try {
+      const activeSearch = overrideSearch !== undefined ? overrideSearch : debouncedKhataSearch;
       const params = { page: nextPage, limit: 20, khataStatus: khataStatusFilter };
-      if (khataSearch.trim()) params.search = khataSearch.trim();
+      if (activeSearch.trim()) params.search = activeSearch.trim();
       if (khataTypeFilter) params.customerType = khataTypeFilter;
       const { data } = await getKhataCustomers(params);
       setKhataCustomers(data.data || []);
@@ -68,7 +73,7 @@ export default function AdminCredit() {
     } finally {
       setKhataLoading(false);
     }
-  }, [khataSearch, khataStatusFilter, khataTypeFilter]);
+  }, [debouncedKhataSearch, khataStatusFilter, khataTypeFilter]);
 
   const fetchGlobalTransactions = useCallback(async () => {
     if (typeof getKhataTransactions !== 'function') return;
@@ -157,10 +162,10 @@ export default function AdminCredit() {
     }
   };
 
-  if (loading) return <div className="text-center py-10">Loading...</div>;
+  if (loading) return <CardListSkeleton count={4} variant="light" />;
 
   return (
-    <div className="animate-fadeIn space-y-6">
+    <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold text-gray-800 dark:text-white">Credit (Khata) System</h1>
@@ -257,7 +262,16 @@ export default function AdminCredit() {
                 </div>
               </div>
             ))}
-            {customers.length === 0 && <div className="col-span-full text-center py-10 text-gray-400">No credit accounts found</div>}
+            {customers.length === 0 && (
+              <div className="col-span-full">
+                <EmptyState
+                  icon={<FiDollarSign className="w-6 h-6" />}
+                  title="No credit accounts found"
+                  description="Customers with an active credit balance or credit limit will show here."
+                  action={{ label: 'Open Khata Control', onClick: () => setActiveTab('control') }}
+                />
+              </div>
+            )}
           </div>
 
           {pagination.pages > 1 && (
@@ -311,7 +325,7 @@ export default function AdminCredit() {
                 type="text"
                 value={khataSearch}
                 onChange={e => setKhataSearch(e.target.value)}
-                onKeyDown={e => { if (e.key === 'Enter') fetchKhataControl(1); }}
+                onKeyDown={e => { if (e.key === 'Enter') fetchKhataControl(1, khataSearch); }}
                 placeholder="Search customer by name, phone, email..."
                 className="w-full pl-10 pr-4 py-2.5 bg-white dark:bg-navy-900 border border-gray-200 dark:border-navy-800 rounded-xl text-sm text-gray-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-mint-500"
               />
@@ -340,7 +354,18 @@ export default function AdminCredit() {
 
           <div className="bg-white dark:bg-navy-900 rounded-2xl border border-gray-100 dark:border-navy-800 overflow-hidden shadow-sm">
             {khataLoading ? (
-              <div className="py-10 text-center text-gray-400">Loading customers...</div>
+              <TableSkeleton rows={5} cols={8} />
+            ) : khataCustomers.length === 0 ? (
+              <EmptyState
+                compact
+                icon={<FiSearch />}
+                title="No customers match your filter"
+                description="Try clearing the search query or choosing a different Khata status filter."
+                action={(khataSearch || khataStatusFilter !== 'all' || khataTypeFilter) ? {
+                  label: 'Reset Filters',
+                  onClick: () => { setKhataSearch(''); setKhataStatusFilter('all'); setKhataTypeFilter(''); }
+                } : undefined}
+              />
             ) : (
               <div className="overflow-x-auto">
                 <table className="w-full text-sm">
@@ -367,8 +392,8 @@ export default function AdminCredit() {
                         </td>
                         <td className="py-3 px-4 text-gray-600 dark:text-slate-300">{c.mobile || '—'}</td>
                         <td className="py-3 px-4 capitalize text-xs text-gray-600 dark:text-slate-300">{c.customerType?.replace('_', '/')}</td>
-                        <td className="py-3 px-4 font-bold text-rose-600 dark:text-rose-400">₹{Number(c.creditBalance || 0).toLocaleString('en-IN')}</td>
-                        <td className="py-3 px-4 text-gray-700 dark:text-slate-300">₹{Number(c.creditLimit || 0).toLocaleString('en-IN')}</td>
+                        <td className="py-3 px-4 font-bold text-rose-600 dark:text-rose-400 tabular-nums">₹{Number(c.creditBalance || 0).toLocaleString('en-IN')}</td>
+                        <td className="py-3 px-4 text-gray-700 dark:text-slate-300 tabular-nums">₹{Number(c.creditLimit || 0).toLocaleString('en-IN')}</td>
                         <td className="py-3 px-4 text-xs text-gray-500 dark:text-slate-400">
                           {c.lastPaymentDate ? new Date(c.lastPaymentDate).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }) : 'No payment yet'}
                         </td>
@@ -395,7 +420,7 @@ export default function AdminCredit() {
                             <button
                               type="button"
                               onClick={() => { setLockModal({ customer: c, mode: c.khataLocked ? 'unlock' : 'lock' }); setLockReason(''); }}
-                              className={`px-2.5 py-1.5 rounded-lg text-xs font-bold ${
+                              className={`px-2.5 py-1.5 rounded-lg text-xs font-bold min-w-[68px] ${
                                 c.khataLocked
                                   ? 'bg-emerald-600 text-white hover:bg-emerald-700'
                                   : 'bg-rose-600 text-white hover:bg-rose-700'
@@ -416,15 +441,12 @@ export default function AdminCredit() {
                     ))}
                   </tbody>
                 </table>
-                {khataCustomers.length === 0 && (
-                  <div className="text-center py-10 text-gray-400">No customers match your filter</div>
-                )}
               </div>
             )}
           </div>
 
           {khataPagination.pages > 1 && (
-            <div className="flex justify-end gap-1.5">
+            <div className="flex justify-end gap-1.5 flex-wrap">
               {Array.from({ length: khataPagination.pages }, (_, i) => (
                 <button
                   key={i + 1}
@@ -448,9 +470,14 @@ export default function AdminCredit() {
               <FiClock className="text-mint-500" /> Recent Khata Transactions
             </h2>
             {globalLoading ? (
-              <p className="text-sm text-gray-400">Loading...</p>
+              <CardListSkeleton count={3} />
             ) : globalHistory.transactions.length === 0 ? (
-              <p className="text-sm text-gray-400">No Khata transactions yet</p>
+              <EmptyState
+                compact
+                icon={<FiClock />}
+                title="No Khata transactions yet"
+                description="Credit debits and settlements will appear here once recorded."
+              />
             ) : (
               <div className="space-y-2.5 max-h-[520px] overflow-y-auto">
                 {globalHistory.transactions.map(t => (
@@ -460,7 +487,7 @@ export default function AdminCredit() {
                       <p className="text-xs text-gray-500 dark:text-slate-400">{t.description || t.type}</p>
                       <p className="text-[11px] text-gray-400">{new Date(t.createdAt).toLocaleString('en-IN')}</p>
                     </div>
-                    <span className={`font-bold text-sm ${t.type === 'debit' ? 'text-rose-600 dark:text-rose-400' : 'text-emerald-600 dark:text-mint-400'}`}>
+                    <span className={`font-bold text-sm tabular-nums ${t.type === 'debit' ? 'text-rose-600 dark:text-rose-400' : 'text-emerald-600 dark:text-mint-400'}`}>
                       {t.type === 'debit' ? '+' : '-'}₹{t.amount}
                     </span>
                   </div>
@@ -474,9 +501,14 @@ export default function AdminCredit() {
               <FiShield className="text-mint-500" /> Khata Lock / Unlock Audit Logs
             </h2>
             {globalLoading ? (
-              <p className="text-sm text-gray-400">Loading...</p>
+              <CardListSkeleton count={3} />
             ) : globalHistory.auditLogs.length === 0 ? (
-              <p className="text-sm text-gray-400">No lock or unlock actions recorded yet</p>
+              <EmptyState
+                compact
+                icon={<FiShield />}
+                title="No lock or unlock actions recorded"
+                description="Audit entries appear automatically whenever a customer Khata is locked or unlocked."
+              />
             ) : (
               <div className="space-y-2.5 max-h-[520px] overflow-y-auto">
                 {globalHistory.auditLogs.map(log => (

@@ -2,6 +2,8 @@ import { useState, useEffect } from 'react';
 import { getWorkerMe } from '../../services/api';
 import { FiUser, FiPhone, FiMail, FiTag, FiCalendar, FiBriefcase } from 'react-icons/fi';
 import { useAuth } from '../../context/AuthContext';
+import { CardListSkeleton } from '../../components/common/Skeleton';
+import EmptyState from '../../components/common/EmptyState';
 
 export default function WorkerProfile() {
   const { user } = useAuth();
@@ -15,16 +17,15 @@ export default function WorkerProfile() {
       .finally(() => setLoading(false));
   }, []);
 
-  if (loading) return (
-    <div className="flex items-center justify-center h-40">
-      <div className="animate-spin rounded-full h-8 w-8 border-t-2 border-purple-400" />
-    </div>
-  );
+  if (loading) return <CardListSkeleton count={1} />;
 
   if (!profile) return (
-    <div className="text-center py-16 text-slate-400">
-      <p>No staff profile found. Contact your manager.</p>
-    </div>
+    <EmptyState
+      icon={<FiUser className="w-6 h-6" />}
+      title="No staff profile found"
+      description="Your worker profile has not been set up yet. Contact your manager or check your deliveries."
+      action={{ label: 'Go to Deliveries', to: '/worker' }}
+    />
   );
 
   const cat = { shop: '🏪 Shop Worker', delivery: '🚚 Delivery Rider', hybrid: '⚡ Hybrid Worker' };
@@ -38,13 +39,13 @@ export default function WorkerProfile() {
         {/* Avatar & name */}
         <div className="flex items-center gap-4">
           {user?.avatar
-            ? <img src={user.avatar} alt="Avatar" className="w-16 h-16 rounded-2xl object-cover ring-2 ring-purple-500" />
-            : <div className="w-16 h-16 rounded-2xl bg-purple-600 flex items-center justify-center text-white text-2xl font-bold ring-2 ring-purple-500">
+            ? <img src={user.avatar} alt="Avatar" width={64} height={64} loading="lazy" className="w-16 h-16 rounded-2xl object-cover ring-2 ring-purple-500 shrink-0" />
+            : <div className="w-16 h-16 rounded-2xl bg-purple-600 flex items-center justify-center text-white text-2xl font-bold ring-2 ring-purple-500 shrink-0">
                 {user?.name?.[0]}
               </div>
           }
-          <div>
-            <h2 className="text-lg font-bold text-white">{user?.name}</h2>
+          <div className="min-w-0">
+            <h2 className="text-lg font-bold text-white truncate">{user?.name}</h2>
             <p className="text-sm text-purple-400 font-medium">{cat[profile.profile?.category] || '—'}</p>
           </div>
         </div>

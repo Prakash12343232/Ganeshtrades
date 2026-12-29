@@ -8,7 +8,7 @@ services:
     buildCommand: npm install
     startCommand: npm start
     autoDeploy: true
-    healthCheckPath: /api/health
+    healthCheckPath: /api/health/ready
     buildFilter:
       paths:
         - backend/**
@@ -17,6 +17,22 @@ services:
         value: production
       - key: PORT
         value: 5000
+      - key: ENABLE_EMBEDDED_CRON
+        value: "true"
+      - key: ENABLE_JOB_WORKER
+        value: "true"
+      - key: DB_QUERY_TIMEOUT_MS
+        value: "10000"
+      - key: API_REQUEST_TIMEOUT_MS
+        value: "25000"
+      - key: LATENCY_P95_THRESHOLD_MS
+        value: "1000"
+      - key: BACKUP_VERIFY_ON_CREATE
+        value: "true"
+      - key: OTEL_EXPORTER_OTLP_ENDPOINT
+        sync: false
+      - key: ALERT_WEBHOOK_URL
+        sync: false
       - key: FRONTEND_URL
         value: https://ganeshtrades.vercel.app,https://ganeshtrades1.onrender.com
       - key: CORS_EXTRA_ORIGINS
@@ -26,6 +42,8 @@ services:
       - key: JWT_REFRESH_DAYS
         value: "30"
       - key: MONGODB_URI
+        sync: false
+      - key: REDIS_URL
         sync: false
       - key: JWT_SECRET
         sync: false
@@ -118,7 +136,7 @@ services:
     buildCommand: npm install
     startCommand: npm start
     autoDeploy: true
-    healthCheckPath: /api/health
+    healthCheckPath: /api/health/ready
     buildFilter:
       paths:
         - otp-server/**

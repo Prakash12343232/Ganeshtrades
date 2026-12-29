@@ -8,10 +8,10 @@ export default function NotFound() {
       <div className="absolute -top-32 -left-32 w-96 h-96 bg-mint-500/10 rounded-full blur-3xl pointer-events-none" />
       <div className="absolute -bottom-32 -right-32 w-96 h-96 bg-navy-800/30 rounded-full blur-3xl pointer-events-none" />
 
-      <div className="w-full max-w-md animate-fadeIn relative z-10 my-8">
+      <div className="w-full max-w-md gt-page-transition relative z-10 my-8">
         <div className="bg-navy-900/90 backdrop-blur-xl rounded-3xl p-10 border border-navy-700/80 shadow-2xl text-center">
           <div className="w-20 h-20 bg-navy-950/90 backdrop-blur-xl rounded-2xl flex items-center justify-center mx-auto mb-6 border border-mint-500/30 shadow-xl shadow-mint-500/5 overflow-hidden">
-            <img src={logoImg} alt="Ganesh Trades Logo" className="w-14 h-14 object-contain drop-shadow-[0_4px_10px_rgba(52,211,153,0.3)]" />
+            <img src={logoImg} alt="Ganesh Trades Logo" width={56} height={56} className="w-14 h-14 object-contain drop-shadow-[0_4px_10px_rgba(52,211,153,0.3)]" />
           </div>
           <h1 className="text-6xl font-extrabold text-mint-400 tracking-tight leading-none">404</h1>
           <h2 className="text-xl font-bold text-white mt-3">Page Not Found</h2>

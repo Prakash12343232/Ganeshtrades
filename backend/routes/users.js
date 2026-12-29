@@ -5,8 +5,13 @@ const CreditTransaction = require('../models/CreditTransaction');
 const { protect, authorize } = require('../middleware/auth');
 const { createAuditLog } = require('../utils/auditLogger');
 const { checkServiceability } = require('../utils/distance');
-const { escapeRegex, sanitizeSort, pickFields, parsePagination } = require('../utils/security');
+const { escapeRegex, sanitizeSort, pickFields, parsePagination, parseObjectId, parseEnum, sanitizeUserForResponse } = require('../utils/security');
 const { clientErrorMessage } = require('../utils/errors');
+const { invalidateCache } = require('../utils/cache');
+
+const VALID_CUSTOMER_TYPES = ['public', 'hotel', 'pg_hostel'];
+const VALID_ROLES = ['customer', 'admin', 'manager', 'staff'];
+const SENSITIVE_USER_SELECT = '-loginAttempts -lockUntil -emailVerificationToken -emailVerificationExpires -passwordResetToken -passwordResetExpires';
 
 // @route   GET /api/users
 // @desc    Get all users (admin/manager)
@@ -16,8 +21,8 @@ router.get('/', protect, authorize('admin', 'manager'), async (req, res) => {
     const { customerType, role, search, hasCredit, page = 1, limit = 20, sort = '-createdAt' } = req.query;
     const query = {};
 
-    if (customerType) query.customerType = customerType;
-    if (role) query.role = role;
+    if (customerType) query.customerType = parseEnum(customerType, VALID_CUSTOMER_TYPES, 'customerType');
+    if (role) query.role = parseEnum(role, VALID_ROLES, 'role');
     const andClauses = [];
     if (hasCredit === 'true') {
       andClauses.push({ $or: [{ creditBalance: { $gt: 0 } }, { creditLimit: { $gt: 0 } }] });
@@ -40,13 +45,14 @@ router.get('/', protect, authorize('admin', 'manager'), async (req, res) => {
     const safeSort = sanitizeSort(sort, '-createdAt', ['createdAt', 'name', 'mobile', 'totalSpent', 'pendingAmount', 'creditBalance']);
     const total = await User.countDocuments(query);
     const users = await User.find(query)
+      .select(SENSITIVE_USER_SELECT)
       .sort(safeSort)
       .skip(paging.skip)
       .limit(paging.limit);
 
     res.json({
       success: true,
-      data: users,
+      data: users.map(sanitizeUserForResponse),
       pagination: {
         total,
         page: paging.page,
@@ -55,7 +61,7 @@ router.get('/', protect, authorize('admin', 'manager'), async (req, res) => {
     });
   } catch (error) {
     console.error('❌ users error:', error);
-    res.status(500).json({ success: false, message: clientErrorMessage(error) });
+    res.status(error.status || 500).json({ success: false, message: clientErrorMessage(error) });
   }
 });
 
@@ -94,14 +100,15 @@ router.get('/stats/summary', protect, authorize('admin', 'manager'), async (req,
 // @access  Private/Admin
 router.get('/:id/credit-history', protect, authorize('admin', 'manager'), async (req, res) => {
   try {
-    const user = await User.findById(req.params.id);
+    const userId = parseObjectId(req.params.id, 'userId');
+    const user = await User.findById(userId).select('name creditBalance creditLimit pendingAmount');
     if (!user) {
       return res.status(404).json({ success: false, message: 'User not found' });
     }
     const { page = 1, limit = 20 } = req.query;
     const paging = parsePagination(page, limit, 100);
-    const total = await CreditTransaction.countDocuments({ user: req.params.id });
-    const transactions = await CreditTransaction.find({ user: req.params.id })
+    const total = await CreditTransaction.countDocuments({ user: userId });
+    const transactions = await CreditTransaction.find({ user: userId })
       .populate('referenceOrder', 'orderNumber finalAmount')
       .populate('referenceSettlement', 'amount paymentMethod')
       .populate('loggedBy', 'name')
@@ -119,7 +126,7 @@ router.get('/:id/credit-history', protect, authorize('admin', 'manager'), async 
     });
   } catch (error) {
     console.error('❌ users error:', error);
-    res.status(500).json({ success: false, message: clientErrorMessage(error) });
+    res.status(error.status || 500).json({ success: false, message: clientErrorMessage(error) });
   }
 });
 
@@ -128,14 +135,15 @@ router.get('/:id/credit-history', protect, authorize('admin', 'manager'), async 
 // @access  Private/Admin
 router.get('/:id', protect, authorize('admin', 'manager'), async (req, res) => {
   try {
-    const user = await User.findById(req.params.id);
+    const userId = parseObjectId(req.params.id, 'userId');
+    const user = await User.findById(userId).select(SENSITIVE_USER_SELECT);
     if (!user) {
       return res.status(404).json({ success: false, message: 'User not found' });
     }
-    res.json({ success: true, data: user });
+    res.json({ success: true, data: sanitizeUserForResponse(user) });
   } catch (error) {
     console.error('❌ users error:', error);
-    res.status(500).json({ success: false, message: clientErrorMessage(error) });
+    res.status(error.status || 500).json({ success: false, message: clientErrorMessage(error) });
   }
 });
 
@@ -144,24 +152,32 @@ router.get('/:id', protect, authorize('admin', 'manager'), async (req, res) => {
 // @access  Private/Admin
 router.put('/:id', protect, authorize('admin', 'manager'), async (req, res) => {
   try {
-    const { name, email, address, customerType, role, isActive, creditLimit } = req.body;
-    const targetUser = await User.findById(req.params.id);
+    const userId = parseObjectId(req.params.id, 'userId');
+    const { role, isActive, creditLimit } = req.body;
+    const targetUser = await User.findById(userId);
     if (!targetUser) {
       return res.status(404).json({ success: false, message: 'User not found' });
     }
 
-    if (targetUser.role === 'admin' && req.user.role !== 'admin') {
-      return res.status(403).json({ success: false, message: 'Only administrators can modify administrator accounts' });
+    if (
+      ['admin', 'manager'].includes(targetUser.role) &&
+      req.user.role !== 'admin' &&
+      targetUser._id.toString() !== req.user._id.toString()
+    ) {
+      return res.status(403).json({ success: false, message: 'Only administrators can modify administrator or other manager accounts' });
     }
 
-    const updateData = { name, email, address, customerType };
+    const updateData = pickFields(req.body, ['name', 'email', 'address', 'customerType']);
+    if (updateData.customerType !== undefined) {
+      updateData.customerType = parseEnum(updateData.customerType, VALID_CUSTOMER_TYPES, 'customerType');
+    }
 
     // Only admin can change roles — managers cannot escalate privileges
     if (role !== undefined) {
       if (req.user.role !== 'admin') {
         return res.status(403).json({ success: false, message: 'Only administrators can change user roles' });
       }
-      if (!['customer', 'admin', 'manager', 'staff'].includes(role)) {
+      if (!VALID_ROLES.includes(role)) {
         return res.status(400).json({ success: false, message: 'Invalid role' });
       }
       // Prevent self-demotion of the last admin
@@ -191,27 +207,28 @@ router.put('/:id', protect, authorize('admin', 'manager'), async (req, res) => {
     }
 
     // Recalculate distance if address with coordinates is provided
-    if (address && address.lat != null && address.lng != null) {
-      const serviceCheck = await checkServiceability(address.lat, address.lng);
+    if (updateData.address && updateData.address.lat != null && updateData.address.lng != null) {
+      const serviceCheck = await checkServiceability(updateData.address.lat, updateData.address.lng);
       updateData.distanceFromShop = serviceCheck.distance;
     }
 
     const user = await User.findByIdAndUpdate(
-      req.params.id,
+      userId,
       updateData,
       { new: true, runValidators: true }
-    );
+    ).select(SENSITIVE_USER_SELECT);
 
     if (!user) {
       return res.status(404).json({ success: false, message: 'User not found' });
     }
 
-    await createAuditLog(req.user._id, 'user_update', 'user', user._id, req.body, req);
+    await invalidateCache('dashboard');
+    await createAuditLog(req.user._id, 'user_update', 'user', user._id, { updatedFields: Object.keys(updateData) }, req);
 
-    res.json({ success: true, message: 'User updated', data: user });
+    res.json({ success: true, message: 'User updated', data: sanitizeUserForResponse(user) });
   } catch (error) {
     console.error('❌ users error:', error);
-    res.status(400).json({ success: false, message: clientErrorMessage(error) });
+    res.status(error.status || 400).json({ success: false, message: clientErrorMessage(error) });
   }
 });
 
@@ -220,8 +237,9 @@ router.put('/:id', protect, authorize('admin', 'manager'), async (req, res) => {
 // @access  Private/Admin
 router.delete('/:id', protect, authorize('admin'), async (req, res) => {
   try {
+    const userId = parseObjectId(req.params.id, 'userId');
     const user = await User.findByIdAndUpdate(
-      req.params.id,
+      userId,
       { isActive: false },
       { new: true }
     );
@@ -230,12 +248,13 @@ router.delete('/:id', protect, authorize('admin'), async (req, res) => {
       return res.status(404).json({ success: false, message: 'User not found' });
     }
 
+    await invalidateCache('dashboard');
     await createAuditLog(req.user._id, 'user_delete', 'user', user._id, { deactivated: true }, req);
 
     res.json({ success: true, message: 'User deactivated' });
   } catch (error) {
     console.error('❌ users error:', error);
-    res.status(500).json({ success: false, message: clientErrorMessage(error) });
+    res.status(error.status || 500).json({ success: false, message: clientErrorMessage(error) });
   }
 });
 

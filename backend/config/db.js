@@ -1,7 +1,11 @@
 const mongoose = require('mongoose');
+const { mongooseTimeoutPlugin } = require('../utils/dbTimeout');
+const { mongooseTracingPlugin } = require('../utils/tracing');
 
 // Fail fast on buffering if disconnected
 mongoose.set('bufferCommands', false);
+mongoose.plugin(mongooseTimeoutPlugin);
+mongoose.plugin(mongooseTracingPlugin);
 
 const isHostedEnvironment = () =>
   process.env.RENDER === 'true' ||
@@ -26,7 +30,9 @@ const connectDB = async () => {
     try {
       console.log('Connecting to MongoDB Atlas...');
       const conn = await mongoose.connect(process.env.MONGODB_URI, {
-        serverSelectionTimeoutMS: 5000
+        serverSelectionTimeoutMS: 5000,
+        connectTimeoutMS: 10000,
+        socketTimeoutMS: 20000
       });
       dbKind = 'atlas';
       console.log(`✅ MongoDB Atlas Connected: ${conn.connection.host}`);
@@ -62,7 +68,6 @@ async function seedInMemory() {
   const User = require('../models/User');
   const Product = require('../models/Product');
   const Settings = require('../models/Settings');
-  const bcrypt = require('bcryptjs');
 
   const userCount = await User.countDocuments();
   if (userCount > 0) return; // Already seeded

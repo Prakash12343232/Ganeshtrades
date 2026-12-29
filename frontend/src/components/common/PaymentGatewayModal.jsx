@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useRef } from 'react';
 import { verifyPayment } from '../../services/api';
 import toast from 'react-hot-toast';
 import { FiCheck } from 'react-icons/fi';
@@ -15,19 +15,28 @@ export default function PaymentGatewayModal({ open, onClose, orderNumber, amount
   const [upiId, setUpiId] = useState('');
   const [selectedBank, setSelectedBank] = useState('');
   const [paymentProcessing, setPaymentProcessing] = useState(false);
+  const paymentAttemptRef = useRef(null);
 
   if (!open) return null;
 
   const handleAuthorize = async () => {
     if (!gatewayData) return;
+    if (!paymentAttemptRef.current || paymentAttemptRef.current.gatewayOrderId !== gatewayData.gatewayOrderId) {
+      paymentAttemptRef.current = {
+        gatewayOrderId: gatewayData.gatewayOrderId,
+        gatewayPaymentId: 'pay_' + Math.random().toString(36).substring(2, 14),
+        gatewaySignature: 'sig_' + Math.random().toString(36).substring(2, 18)
+      };
+    }
     setPaymentProcessing(true);
     try {
       await new Promise(r => setTimeout(r, 1500));
       await verifyPayment({
         gatewayOrderId: gatewayData.gatewayOrderId,
-        gatewayPaymentId: 'pay_' + Math.random().toString(36).substring(2, 14),
-        gatewaySignature: 'sig_' + Math.random().toString(36).substring(2, 18)
+        gatewayPaymentId: paymentAttemptRef.current.gatewayPaymentId,
+        gatewaySignature: paymentAttemptRef.current.gatewaySignature
       });
+      paymentAttemptRef.current = null;
       toast.success('💳 Payment successful! Order confirmed.');
       onSuccess?.();
     } catch (err) {

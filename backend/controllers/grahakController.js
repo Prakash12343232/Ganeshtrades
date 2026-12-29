@@ -5,7 +5,7 @@ const mongoose = require('mongoose');
 const GrahakTestRun = require('../models/GrahakTestRun');
 const { createAuditLog } = require('../utils/auditLogger');
 const { clientErrorMessage } = require('../utils/errors');
-const { escapeRegex } = require('../utils/security');
+const { escapeRegex, parsePagination } = require('../utils/security');
 const {
   getSafetyConfig,
   validateSimulationRequest,
@@ -247,16 +247,25 @@ exports.getSettings = async (req, res) => {
 
 exports.listRuns = async (req, res) => {
   try {
-    const limit = Math.max(1, Math.min(50, Number.parseInt(req.query.limit || '20', 10) || 20));
-    const docs = await GrahakTestRun.find({})
-      .select('-personas -results')
-      .sort({ createdAt: -1 })
-      .limit(limit)
-      .lean();
+    const paging = parsePagination(req.query.page || 1, req.query.limit || 20, 50);
+    const [total, docs] = await Promise.all([
+      GrahakTestRun.countDocuments({}),
+      GrahakTestRun.find({})
+        .select('-personas -results')
+        .sort({ createdAt: -1 })
+        .skip(paging.skip)
+        .limit(paging.limit)
+        .lean()
+    ]);
 
     res.json({
       success: true,
-      data: docs.map(summarizeRunDoc)
+      data: docs.map(summarizeRunDoc),
+      pagination: {
+        total,
+        page: paging.page,
+        pages: Math.max(1, Math.ceil(total / paging.limit))
+      }
     });
   } catch (error) {
     res.status(500).json({ success: false, message: clientErrorMessage(error, 'Failed to load simulation runs') });

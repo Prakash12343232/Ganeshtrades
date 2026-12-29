@@ -20,6 +20,8 @@ import {
   FiCheck,
   FiX
 } from 'react-icons/fi';
+import { TableSkeleton } from '../../components/common/Skeleton';
+import EmptyState from '../../components/common/EmptyState';
 
 const BILL_STATUS_BADGE = {
   pending_review: 'bg-amber-500/15 text-amber-300 border-amber-500/30',
@@ -40,6 +42,7 @@ export default function AdminBillScanner() {
   const [catalogProducts, setCatalogProducts] = useState([]);
   const [bills, setBills] = useState([]);
   const [billsLoading, setBillsLoading] = useState(true);
+  const [billsError, setBillsError] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
 
   // Upload state
@@ -75,11 +78,14 @@ export default function AdminBillScanner() {
 
   const fetchBills = useCallback(async () => {
     setBillsLoading(true);
+    setBillsError('');
     try {
       const { data } = await getSupplierBills({ status: statusFilter, limit: 25 });
       setBills(data.data || []);
-    } catch {
-      toast.error('Failed to load scanned bills history');
+    } catch (err) {
+      const msg = err?.response?.data?.message || 'Failed to load scanned bills history';
+      setBillsError(msg);
+      toast.error(msg, { id: 'supplier-bills-history-error' });
     } finally {
       setBillsLoading(false);
     }
@@ -468,7 +474,7 @@ export default function AdminBillScanner() {
                         ) : item.recommendedAction === 'create_new' ? (
                           <div className="flex flex-wrap items-center gap-3 w-full">
                             {item.customImageUrl ? (
-                              <img src={item.customImageUrl} alt={item.rawName} className="w-10 h-10 rounded-lg object-cover border border-navy-700" />
+                              <img src={item.customImageUrl} alt={item.rawName} width={40} height={40} loading="lazy" className="w-10 h-10 rounded-lg object-cover border border-navy-700" />
                             ) : (
                               <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-amber-500/15 text-amber-300 border border-amber-500/30 text-[11px] font-semibold">
                                 <FiImage className="w-3.5 h-3.5" /> Manual Image Required
@@ -480,7 +486,7 @@ export default function AdminBillScanner() {
                               value={item.customImageUrl || ''}
                               onChange={e => updateItemField(idx, { customImageUrl: e.target.value })}
                               placeholder="Optional image URL (or add photo later in Admin Products)"
-                              className="flex-1 min-w-[220px] px-3 py-1.5 bg-navy-900 border border-navy-700 rounded-lg text-xs text-white disabled:opacity-60"
+                              className="flex-1 min-w-[200px] px-3 py-1.5 bg-navy-900 border border-navy-700 rounded-lg text-xs text-white disabled:opacity-60"
                             />
                           </div>
                         ) : (
@@ -500,7 +506,7 @@ export default function AdminBillScanner() {
       <div className="bg-navy-900 border border-navy-800 rounded-2xl overflow-hidden">
         <div className="px-5 py-4 border-b border-navy-800 flex flex-wrap items-center justify-between gap-3">
           <h2 className="font-bold text-white">Scanned Bills History</h2>
-          <div className="flex gap-1.5">
+          <div className="flex flex-wrap gap-1.5">
             {['all', 'pending_review', 'approved', 'rejected', 'failed'].map(st => (
               <button
                 key={st}
@@ -517,9 +523,23 @@ export default function AdminBillScanner() {
         </div>
 
         {billsLoading ? (
-          <div className="text-center py-10 text-slate-400">Loading scanned bills...</div>
+          <TableSkeleton rows={4} cols={7} />
+        ) : billsError ? (
+          <EmptyState
+            compact
+            icon={<FiAlertTriangle />}
+            title="Could not load scanned bills"
+            description={billsError}
+            action={{ label: 'Retry', onClick: fetchBills, icon: <FiRefreshCw /> }}
+          />
         ) : bills.length === 0 ? (
-          <div className="text-center py-10 text-slate-400">No scanned supplier bills yet.</div>
+          <EmptyState
+            compact
+            icon={<FiFileText />}
+            title="No scanned supplier bills yet"
+            description={statusFilter !== 'all' ? 'No bills match this status filter.' : 'Upload a supplier invoice PDF or photo above to extract items with AI.'}
+            action={statusFilter !== 'all' ? { label: 'Show All Bills', onClick: () => setStatusFilter('all') } : undefined}
+          />
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-sm text-slate-300">
@@ -545,8 +565,8 @@ export default function AdminBillScanner() {
                       <p className="text-[11px] text-slate-500">{b.fileName}</p>
                     </td>
                     <td className="py-3 px-4 text-xs">{b.supplier?.name || b.supplierNameExtracted || '—'}</td>
-                    <td className="py-3 px-4 text-xs">{b.items?.length || 0}</td>
-                    <td className="py-3 px-4 font-bold text-mint-400">₹{(b.totalBillAmount || 0).toLocaleString('en-IN')}</td>
+                    <td className="py-3 px-4 text-xs tabular-nums">{b.items?.length || 0}</td>
+                    <td className="py-3 px-4 font-bold text-mint-400 tabular-nums">₹{(b.totalBillAmount || 0).toLocaleString('en-IN')}</td>
                     <td className="py-3 px-4">
                       <span className={`px-2 py-0.5 rounded-full text-[11px] font-bold border uppercase ${BILL_STATUS_BADGE[b.status] || BILL_STATUS_BADGE.pending_review}`}>
                         {b.status?.replace('_', ' ')}

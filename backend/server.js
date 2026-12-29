@@ -1,14 +1,18 @@
 const express = require('express');
 const cors = require('cors');
 const helmet = require('helmet');
-const morgan = require('morgan');
 const rateLimit = require('express-rate-limit');
-const compression = require('compression');
+const brotliCompression = require('./middleware/compression');
 const mongoSanitize = require('express-mongo-sanitize');
 const xss = require('xss-clean');
 const hpp = require('hpp');
 const path = require('path');
 require('dotenv').config({ override: false });
+
+const { initTracing, shutdownTracing } = require('./utils/tracing');
+initTracing();
+
+const logger = require('./utils/logger');
 
 // Safe startup diagnostics (no secrets printed)
 // Build trigger: 2026-10-11T14:50:00Z - fix: Render API-only routing and SPA fallback ENOENT guard
@@ -20,6 +24,8 @@ console.log(`🔧 FRONTEND_URL: ${process.env.FRONTEND_URL || '❌ NOT SET'}`);
 const connectDB = require('./config/db');
 const { initCronJobs } = require('./config/cron');
 const errorHandler = require('./middleware/errorHandler');
+const { requestObservabilityMiddleware } = require('./middleware/observability');
+const { requestTimeoutMiddleware } = require('./middleware/timeout');
 
 // Route imports
 const authRoutes = require('./routes/auth');
@@ -49,6 +55,14 @@ const productRequestRoutes = require('./routes/productRequests');
 const supplierBillRoutes = require('./routes/supplierBills');
 // GRAHAK AI: read-only 100-persona customer simulation module
 const grahakRoutes = require('./routes/grahak');
+const jobsRoutes = require('./routes/jobs');
+const metricsRoutes = require('./routes/metrics');
+const { createRateLimitStore } = require('./middleware/rateLimiters');
+const { getCacheStats, closeCache } = require('./utils/cache');
+const { getAllCircuitBreakerStates } = require('./utils/circuitBreaker');
+const { INSTANCE_ID } = require('./utils/distributedLock');
+const { getLatencyStats } = require('./utils/latencyMonitor');
+const { startWorkerLoop, stopWorkerLoop, getQueueMetrics } = require('./services/jobQueue');
 
 const app = express();
 app.set('trust proxy', 1);
@@ -75,9 +89,12 @@ connectDB().catch((error) => {
   if (process.env.NODE_ENV === 'production') process.exit(1);
 });
 
-// Init Cron Jobs
+// Init Cron Jobs & Background Worker (disable via ENABLE_EMBEDDED_CRON=false / ENABLE_JOB_WORKER=false when running dedicated worker.js)
 if (process.env.NODE_ENV !== 'test') {
   initCronJobs();
+  if (process.env.ENABLE_JOB_WORKER !== 'false') {
+    startWorkerLoop(Number(process.env.JOB_WORKER_POLL_MS) || 5000);
+  }
 }
 
 // ──────────────────────────────────────────────────────────────────────
@@ -110,7 +127,8 @@ app.use(cors({
   },
   credentials: true,
   methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-  allowedHeaders: ['Content-Type', 'Authorization'],
+  allowedHeaders: ['Content-Type', 'Authorization', 'Idempotency-Key', 'X-Idempotency-Key'],
+  exposedHeaders: ['Idempotency-Key', 'X-Idempotency-Replayed'],
   optionsSuccessStatus: 204
 }));
 
@@ -120,13 +138,14 @@ app.use(helmet({
   contentSecurityPolicy: false
 }));
 
-// Rate limiting (API routes only)
+// Rate limiting (API routes only — uses shared Redis store when REDIS_URL is configured)
 if (process.env.NODE_ENV !== 'test') {
   const limiter = rateLimit({
     windowMs: 15 * 60 * 1000, // 15 minutes
     max: 200, // 200 requests per 15 mins
     standardHeaders: true,
     legacyHeaders: false,
+    store: createRateLimitStore('gt:rl:global:'),
     validate: { xForwardedForHeader: false, trustProxy: false },
     message: { success: false, message: 'Too many requests, please try again later.' }
   });
@@ -146,13 +165,14 @@ app.use(xss());
 // Prevent parameter pollution
 app.use(hpp());
 
-// Compress responses
-app.use(compression());
+// Compress responses (Brotli with gzip/deflate fallback)
+app.use(brotliCompression());
 
-// Logging
-if (process.env.NODE_ENV === 'development') {
-  app.use(morgan('dev'));
-}
+// Structured observability (OpenTelemetry span, traceparent propagation, non-PII access log, p95 latency monitor)
+app.use(requestObservabilityMiddleware);
+
+// Enforce request timeout on all API endpoints
+app.use('/api', requestTimeoutMiddleware());
 
 // Static files (uploads)
 app.use('/uploads', express.static(path.join(__dirname, 'uploads'), {
@@ -193,18 +213,84 @@ app.use('/api/product-requests', productRequestRoutes);
 app.use('/api/supplier-bills', supplierBillRoutes);
 // GRAHAK AI: admin-only read-only customer simulation API
 app.use('/api/grahak', grahakRoutes);
+app.use('/api/jobs', jobsRoutes);
+app.use('/api/metrics', metricsRoutes);
 
-// Health check
-app.get('/api/health', (req, res) => {
+// Liveness probe — returns 200 whenever the Node process event loop is responsive
+app.get('/api/health/live', (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  res.status(200).json({
+    success: true,
+    status: 'alive',
+    instanceId: INSTANCE_ID,
+    uptimeSeconds: Math.round(process.uptime()),
+    timestamp: new Date()
+  });
+});
+
+// Readiness probe — returns 503 if MongoDB is disconnected so load balancers stop routing traffic
+app.get('/api/health/ready', async (req, res) => {
   const mongoose = require('mongoose');
+  res.setHeader('Cache-Control', 'no-store');
   const dbState = mongoose.connection.readyState;
   const dbStatus = { 0: 'disconnected', 1: 'connected', 2: 'connecting', 3: 'disconnecting' };
+  const isReady = dbState === 1;
+
+  let queue = null;
+  if (isReady) {
+    queue = await getQueueMetrics().catch(() => null);
+  }
+  const lat = getLatencyStats();
+
+  return res.status(isReady ? 200 : 503).json({
+    success: isReady,
+    status: isReady ? 'ready' : 'not_ready',
+    instanceId: INSTANCE_ID,
+    database: dbStatus[dbState] || 'unknown',
+    dbType: connectDB.getDbKind() || 'unknown',
+    cache: getCacheStats(),
+    queue,
+    circuitBreakers: getAllCircuitBreakerStates(),
+    latency: {
+      p50Ms: lat.p50Ms,
+      p95Ms: lat.p95Ms,
+      p99Ms: lat.p99Ms,
+      count: lat.count,
+      thresholdMs: lat.thresholdMs,
+      alertActive: lat.alertActive
+    },
+    uptimeSeconds: Math.round(process.uptime()),
+    timestamp: new Date()
+  });
+});
+
+// Health check
+app.get('/api/health', async (req, res) => {
+  const mongoose = require('mongoose');
+  res.setHeader('Cache-Control', 'no-store');
+  const dbState = mongoose.connection.readyState;
+  const dbStatus = { 0: 'disconnected', 1: 'connected', 2: 'connecting', 3: 'disconnecting' };
+  const queue = dbState === 1 ? await getQueueMetrics().catch(() => null) : null;
+  const lat = getLatencyStats();
   res.json({
     success: true,
     message: 'Ganesh Trades API is running',
     environment: process.env.NODE_ENV || 'not set',
+    instanceId: INSTANCE_ID,
     database: dbStatus[dbState] || 'unknown',
     dbType: connectDB.getDbKind() || 'unknown',
+    cache: getCacheStats(),
+    queue,
+    circuitBreakers: getAllCircuitBreakerStates(),
+    latency: {
+      p50Ms: lat.p50Ms,
+      p95Ms: lat.p95Ms,
+      p99Ms: lat.p99Ms,
+      count: lat.count,
+      thresholdMs: lat.thresholdMs,
+      alertActive: lat.alertActive
+    },
+    uptimeSeconds: Math.round(process.uptime()),
     timestamp: new Date()
   });
 });
@@ -258,10 +344,14 @@ app.use((req, res, next) => {
   next();
 });
 
-// Database offline / connectivity fallback — never return empty success payloads (auth bypass / data leak risk)
+// Database offline / query timeout fallback — never return empty success payloads
 app.use((err, req, res, next) => {
+  if (err.code === 50 || err.codeName === 'MaxTimeMSExpired') {
+    logger.warn('Database query timed out', { path: req.originalUrl ? String(req.originalUrl).split('?')[0] : undefined });
+    return res.status(504).json({ success: false, code: 'DB_QUERY_TIMEOUT', message: 'Database query timed out. Please try again.' });
+  }
   if (err.name === 'MongooseError' || err.name === 'MongoNetworkError' || (err.message && err.message.includes('buffering timed out'))) {
-    console.warn('[API] Database offline — rejecting request');
+    logger.warn('Database offline — rejecting request');
     return res.status(503).json({ success: false, message: 'Service temporarily unavailable (database offline)' });
   }
   next(err);
@@ -273,15 +363,16 @@ app.use(errorHandler);
 const PORT = process.env.PORT || 3000;
 let server;
 
-function gracefulShutdown(signal) {
-  console.log(`\n🛑 ${signal} received. Closing Ganesh Trades API server...`);
+async function gracefulShutdown(signal) {
+  logger.info('Graceful shutdown initiated', { signal });
+  stopWorkerLoop();
   if (server && server.listening) {
-    server.close(() => {
-      console.log('✅ HTTP server closed.');
+    server.close(async () => {
+      await closeCache().catch(() => {});
+      await shutdownTracing().catch(() => {});
       const mongoose = require('mongoose');
       if (mongoose.connection.readyState !== 0) {
         mongoose.connection.close(false).then(() => {
-          console.log('✅ Database connection closed.');
           process.exit(0);
         }).catch(() => process.exit(0));
       } else {
@@ -289,14 +380,19 @@ function gracefulShutdown(signal) {
       }
     });
   } else {
+    await closeCache().catch(() => {});
+    await shutdownTracing().catch(() => {});
     process.exit(0);
   }
 }
 
 if (process.env.NODE_ENV !== 'test' && require.main === module) {
   server = app.listen(PORT, '0.0.0.0', () => {
-    console.log(`🚀 Ganesh Trades API running on 0.0.0.0:${PORT} in ${process.env.NODE_ENV} mode`);
+    logger.info('Ganesh Trades API started', { port: PORT, instanceId: INSTANCE_ID });
   });
+  server.requestTimeout = Math.max(5000, Number(process.env.HTTP_REQUEST_TIMEOUT_MS) || 65000);
+  server.headersTimeout = Math.max(5000, Number(process.env.HTTP_HEADERS_TIMEOUT_MS) || 66000);
+  server.keepAliveTimeout = Math.max(5000, Number(process.env.HTTP_KEEP_ALIVE_TIMEOUT_MS) || 65000);
 
   server.on('error', async (err) => {
     if (err.code === 'EADDRINUSE') {

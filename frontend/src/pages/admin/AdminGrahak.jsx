@@ -26,6 +26,8 @@ import AIInsights from '../../components/grahak/AIInsights';
 import FailedTestsPanel from '../../components/grahak/FailedTestsPanel';
 import ReportExport from '../../components/grahak/ReportExport';
 import GrahakSettings from '../../components/grahak/GrahakSettings';
+import { DashboardSkeleton } from '../../components/common/Skeleton';
+import EmptyState from '../../components/common/EmptyState';
 
 const TABS = [
   { id: 'overview', label: 'Overview' },
@@ -313,9 +315,7 @@ export default function AdminGrahak() {
       </div>
 
       {loading ? (
-        <div className="bg-navy-900 border border-navy-800 rounded-2xl p-10 text-center text-sm text-slate-400">
-          Loading GRAHAK AI workspace...
-        </div>
+        <DashboardSkeleton />
       ) : (
         <>
           {activeTab === 'overview' && <GrahakOverview status={status} selectedRun={selectedRun} />}
@@ -343,20 +343,33 @@ export default function AdminGrahak() {
                     <option key={opt.value} value={opt.value}>{opt.label}</option>
                   ))}
                 </select>
-                <span className="text-xs text-slate-400 self-center whitespace-nowrap">
+                <span className="text-xs text-slate-400 self-center whitespace-nowrap tabular-nums">
                   Showing {displayedPersonas.length}
                 </span>
               </div>
-              <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
-                {displayedPersonas.map(persona => (
-                  <CustomerPersonaCard
-                    key={persona.customerId}
-                    persona={persona}
-                    result={resultsById.get(persona.customerId)}
-                    onSelect={(p, r) => setSelectedPersonaModal({ persona: p, result: r })}
-                  />
-                ))}
-              </div>
+              {displayedPersonas.length === 0 ? (
+                <EmptyState
+                  compact
+                  icon={<FiSearch />}
+                  title="No matching AI personas"
+                  description="Clear the search query or select All Segments to browse all 100 synthetic buyers."
+                  action={(searchQuery || segmentFilter) ? {
+                    label: 'Reset Filters',
+                    onClick: () => { setSearchQuery(''); setSegmentFilter(''); }
+                  } : undefined}
+                />
+              ) : (
+                <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
+                  {displayedPersonas.map(persona => (
+                    <CustomerPersonaCard
+                      key={persona.customerId}
+                      persona={persona}
+                      result={resultsById.get(persona.customerId)}
+                      onSelect={(p, r) => setSelectedPersonaModal({ persona: p, result: r })}
+                    />
+                  ))}
+                </div>
+              )}
             </div>
           )}
 

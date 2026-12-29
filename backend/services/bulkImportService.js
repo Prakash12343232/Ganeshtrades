@@ -1,5 +1,5 @@
 const ExcelJS = require('exceljs');
-const bcrypt = require('bcryptjs');
+const { hashPassword } = require('../utils/password');
 const Product = require('../models/Product');
 const User = require('../models/User');
 const { createAuditLog } = require('../utils/auditLogger');
@@ -397,6 +397,18 @@ async function previewProducts(rawRows, customMapping = {}) {
 }
 
 /**
+ * Compute Product status matching ProductSchema pre('save') hook when using bulkWrite/insertMany
+ */
+function computeProductStatus(productLike) {
+  const outOfStock = productLike.allowLooseSelling
+    ? !(productLike.stockGrams > 0)
+    : Number(productLike.stock || 0) === 0;
+  if (outOfStock) return 'out_of_stock';
+  if (productLike.status === 'out_of_stock' || !productLike.status) return 'active';
+  return productLike.status;
+}
+
+/**
  * Commit validated products to database
  */
 async function commitProducts(validatedItems, { duplicateAction = 'skip', userId, req }) {
@@ -405,47 +417,115 @@ async function commitProducts(validatedItems, { duplicateAction = 'skip', userId
   let skippedCount = 0;
   const errors = [];
 
+  const updateCandidates = [];
+  const createCandidates = [];
+
   for (const item of validatedItems) {
     if (item.status === 'error' || (item.errors && item.errors.length > 0)) {
       errors.push({ rowNumber: item.rowNumber, error: item.errors.join(', ') });
       continue;
     }
 
-    const pData = item.data;
+    if (item.isDuplicate) {
+      if (duplicateAction === 'skip') {
+        skippedCount++;
+        continue;
+      } else if (duplicateAction === 'update') {
+        updateCandidates.push(item);
+        continue;
+      }
+    }
 
-    try {
-      if (item.isDuplicate) {
-        if (duplicateAction === 'skip') {
-          skippedCount++;
-          continue;
-        } else if (duplicateAction === 'update') {
-          // Update existing product
-          const query = pData.sku
-            ? { $or: [{ sku: pData.sku }, { name: new RegExp(`^${pData.name}$`, 'i') }] }
-            : { name: new RegExp(`^${pData.name}$`, 'i') };
+    createCandidates.push(item);
+  }
 
-          const existing = await Product.findOne(query);
-          if (existing) {
-            existing.price = pData.price;
-            if (pData.wholesalePrice !== undefined) existing.wholesalePrice = pData.wholesalePrice;
-            existing.stock = pData.stock;
-            existing.minStock = pData.minStock;
-            if (pData.brand) existing.brand = pData.brand;
-            if (pData.category) existing.category = pData.category;
-            if (pData.unit) existing.unit = pData.unit;
-            if (pData.description) existing.description = pData.description;
-            await existing.save();
-            updatedCount++;
-            continue;
+  // Batch lookup existing products for duplicate updates
+  if (updateCandidates.length > 0) {
+    const skus = [...new Set(updateCandidates.map((i) => i.data.sku).filter(Boolean))];
+    const names = [...new Set(updateCandidates.map((i) => i.data.name).filter(Boolean))];
+    const existingProducts = await Product.find({
+      $or: [
+        ...(skus.length ? [{ sku: { $in: skus } }] : []),
+        ...(names.length ? [{ name: { $in: names.map((n) => new RegExp(`^${n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i')) } }] : [])
+      ]
+    }).lean();
+
+    const bySku = new Map();
+    const byName = new Map();
+    for (const p of existingProducts) {
+      if (p.sku) bySku.set(p.sku, p);
+      if (p.name) byName.set(p.name.toLowerCase(), p);
+    }
+
+    const bulkOps = [];
+    for (const item of updateCandidates) {
+      const pData = item.data;
+      const existing = (pData.sku && bySku.get(pData.sku)) || byName.get(pData.name.toLowerCase());
+      if (existing) {
+        const nextStatus = computeProductStatus({
+          allowLooseSelling: existing.allowLooseSelling,
+          stockGrams: existing.stockGrams,
+          stock: pData.stock,
+          status: existing.status
+        });
+        const setFields = {
+          price: pData.price,
+          stock: pData.stock,
+          minStock: pData.minStock,
+          status: nextStatus
+        };
+        if (pData.wholesalePrice !== undefined) setFields.wholesalePrice = pData.wholesalePrice;
+        if (pData.brand) setFields.brand = pData.brand;
+        if (pData.category) setFields.category = pData.category;
+        if (pData.unit) setFields.unit = pData.unit;
+        if (pData.description) setFields.description = pData.description;
+
+        bulkOps.push({
+          updateOne: {
+            filter: { _id: existing._id },
+            update: { $set: setFields }
           }
+        });
+      } else {
+        createCandidates.push(item);
+      }
+    }
+
+    if (bulkOps.length > 0) {
+      try {
+        const bulkRes = await Product.bulkWrite(bulkOps, { ordered: false });
+        updatedCount += bulkRes.matchedCount ?? bulkOps.length;
+      } catch (err) {
+        const writeErrors = err.writeErrors || [];
+        const failedIndices = new Set(writeErrors.map((e) => e.index));
+        updatedCount += Math.max(0, bulkOps.length - failedIndices.size);
+        for (const we of writeErrors) {
+          errors.push({ rowNumber: updateCandidates[we.index]?.rowNumber, error: we.errmsg || err.message });
         }
       }
+    }
+  }
 
-      // Create new product
-      await Product.create(pData);
-      createdCount++;
+  // Batch create new products
+  if (createCandidates.length > 0) {
+    const docsToInsert = createCandidates.map((item) => ({
+      ...item.data,
+      status: computeProductStatus(item.data)
+    }));
+    try {
+      const inserted = await Product.insertMany(docsToInsert, { ordered: false });
+      createdCount += inserted.length;
     } catch (err) {
-      errors.push({ rowNumber: item.rowNumber, error: err.message });
+      const writeErrors = err.writeErrors || [];
+      if (writeErrors.length > 0) {
+        const failedIndices = new Set(writeErrors.map((e) => e.index));
+        createdCount += Math.max(0, docsToInsert.length - failedIndices.size);
+        for (const we of writeErrors) {
+          errors.push({ rowNumber: createCandidates[we.index]?.rowNumber, error: we.errmsg || err.message });
+        }
+      } else {
+        errors.push({ rowNumber: createCandidates[0]?.rowNumber, error: err.message });
+      }
     }
   }
 
@@ -581,7 +661,9 @@ async function commitCustomers(validatedItems, { duplicateAction = 'skip', userI
   let skippedCount = 0;
   const errors = [];
 
-  const defaultPassword = await bcrypt.hash('GaneshCustomer@123', 10);
+  const defaultPassword = await hashPassword('GaneshCustomer@123');
+  const updateCandidates = [];
+  const createCandidates = [];
 
   for (const item of validatedItems) {
     if (item.status === 'error' || (item.errors && item.errors.length > 0)) {
@@ -589,37 +671,88 @@ async function commitCustomers(validatedItems, { duplicateAction = 'skip', userI
       continue;
     }
 
-    const cData = item.data;
+    if (item.isDuplicate) {
+      if (duplicateAction === 'skip') {
+        skippedCount++;
+        continue;
+      } else if (duplicateAction === 'update') {
+        updateCandidates.push(item);
+        continue;
+      }
+    }
 
-    try {
-      if (item.isDuplicate) {
-        if (duplicateAction === 'skip') {
-          skippedCount++;
-          continue;
-        } else if (duplicateAction === 'update') {
-          const user = await User.findOne({ mobile: cData.mobile });
-          if (user) {
-            user.name = cData.name;
-            if (cData.email) user.email = cData.email;
-            user.customerType = cData.customerType;
-            if (cData.creditLimit > 0) user.creditLimit = cData.creditLimit;
-            if (cData.address.street) user.address.street = cData.address.street;
-            if (cData.address.area) user.address.area = cData.address.area;
-            if (cData.address.pincode) user.address.pincode = cData.address.pincode;
-            await user.save();
-            updatedCount++;
-            continue;
+    createCandidates.push(item);
+  }
+
+  if (updateCandidates.length > 0) {
+    const mobiles = [...new Set(updateCandidates.map((i) => i.data.mobile).filter(Boolean))];
+    const existingUsers = mobiles.length
+      ? await User.find({ mobile: { $in: mobiles } }).lean()
+      : [];
+    const byMobile = new Map(existingUsers.map((u) => [u.mobile, u]));
+
+    const bulkOps = [];
+    const matchedUpdateItems = [];
+    for (const item of updateCandidates) {
+      const cData = item.data;
+      const existing = byMobile.get(cData.mobile);
+      if (existing) {
+        const setFields = {
+          name: cData.name,
+          customerType: cData.customerType
+        };
+        if (cData.email) setFields.email = cData.email;
+        if (cData.creditLimit > 0) setFields.creditLimit = cData.creditLimit;
+        if (cData.address?.street) setFields['address.street'] = cData.address.street;
+        if (cData.address?.area) setFields['address.area'] = cData.address.area;
+        if (cData.address?.pincode) setFields['address.pincode'] = cData.address.pincode;
+
+        bulkOps.push({
+          updateOne: {
+            filter: { _id: existing._id },
+            update: { $set: setFields }
           }
+        });
+        matchedUpdateItems.push(item);
+      } else {
+        createCandidates.push(item);
+      }
+    }
+
+    if (bulkOps.length > 0) {
+      try {
+        const bulkRes = await User.bulkWrite(bulkOps, { ordered: false });
+        updatedCount += bulkRes.matchedCount ?? bulkOps.length;
+      } catch (err) {
+        const writeErrors = err.writeErrors || [];
+        const failedIndices = new Set(writeErrors.map((e) => e.index));
+        updatedCount += Math.max(0, bulkOps.length - failedIndices.size);
+        for (const we of writeErrors) {
+          errors.push({ rowNumber: matchedUpdateItems[we.index]?.rowNumber, error: we.errmsg || err.message });
         }
       }
+    }
+  }
 
-      await User.create({
-        ...cData,
-        password: defaultPassword
-      });
-      createdCount++;
+  if (createCandidates.length > 0) {
+    const docsToInsert = createCandidates.map((item) => ({
+      ...item.data,
+      password: defaultPassword
+    }));
+    try {
+      const inserted = await User.insertMany(docsToInsert, { ordered: false });
+      createdCount += inserted.length;
     } catch (err) {
-      errors.push({ rowNumber: item.rowNumber, error: err.message });
+      const writeErrors = err.writeErrors || [];
+      if (writeErrors.length > 0) {
+        const failedIndices = new Set(writeErrors.map((e) => e.index));
+        createdCount += Math.max(0, docsToInsert.length - failedIndices.size);
+        for (const we of writeErrors) {
+          errors.push({ rowNumber: createCandidates[we.index]?.rowNumber, error: we.errmsg || err.message });
+        }
+      } else {
+        errors.push({ rowNumber: createCandidates[0]?.rowNumber, error: err.message });
+      }
     }
   }
 
@@ -736,18 +869,50 @@ async function commitInventory(validatedItems, { userId, req }) {
   let updatedCount = 0;
   const errors = [];
 
-  for (const item of validatedItems) {
-    if (item.status === 'error' || !item.productId) continue;
+  const validItems = validatedItems.filter((item) => item.status !== 'error' && item.productId);
+  const productIds = [...new Set(validItems.map((item) => String(item.productId)))];
+  const products = productIds.length
+    ? await Product.find({ _id: { $in: productIds } }).select('allowLooseSelling stockGrams stock status').lean()
+    : [];
+  const productById = new Map(products.map((p) => [String(p._id), p]));
 
-    try {
-      const product = await Product.findById(item.productId);
-      if (product) {
-        product.stock = item.newStock;
-        await product.save();
-        updatedCount++;
+  const bulkOps = [];
+  const appliedItems = [];
+  for (const item of validItems) {
+    const product = productById.get(String(item.productId));
+    if (!product) continue;
+
+    const nextStatus = computeProductStatus({
+      allowLooseSelling: product.allowLooseSelling,
+      stockGrams: product.stockGrams,
+      stock: item.newStock,
+      status: product.status
+    });
+
+    bulkOps.push({
+      updateOne: {
+        filter: { _id: product._id },
+        update: { $set: { stock: item.newStock, status: nextStatus } }
       }
+    });
+    appliedItems.push(item);
+  }
+
+  if (bulkOps.length > 0) {
+    try {
+      const bulkRes = await Product.bulkWrite(bulkOps, { ordered: false });
+      updatedCount = bulkRes.matchedCount ?? bulkOps.length;
     } catch (err) {
-      errors.push({ rowNumber: item.rowNumber, error: err.message });
+      const writeErrors = err.writeErrors || [];
+      if (writeErrors.length > 0) {
+        const failedIndices = new Set(writeErrors.map((e) => e.index));
+        updatedCount = Math.max(0, bulkOps.length - failedIndices.size);
+        for (const we of writeErrors) {
+          errors.push({ rowNumber: appliedItems[we.index]?.rowNumber, error: we.errmsg || err.message });
+        }
+      } else {
+        errors.push({ rowNumber: appliedItems[0]?.rowNumber, error: err.message });
+      }
     }
   }
 

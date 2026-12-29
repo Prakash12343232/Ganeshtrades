@@ -5,6 +5,7 @@ import { FiMap, FiSave, FiUsers, FiNavigation, FiTarget, FiActivity, FiToggleLef
 import { MapContainer, TileLayer, Circle, Marker, Popup, useMap } from 'react-leaflet';
 import 'leaflet/dist/leaflet.css';
 import L from 'leaflet';
+import { StatGridSkeleton, SkeletonBox } from '../../components/common/Skeleton';
 
 // Fix leaflet icon issue in React
 delete L.Icon.Default.prototype._getIconUrl;
@@ -123,7 +124,23 @@ export default function AdminCoverage() {
     }
   };
 
-  if (loading) return <div className="p-8 text-center">Loading...</div>;
+  if (loading) {
+    return (
+      <div className="space-y-6">
+        <div>
+          <h1 className="text-2xl font-bold text-gray-800 flex items-center gap-2">
+            <FiMap className="text-primary-600" /> Delivery Coverage Map
+          </h1>
+          <p className="text-sm text-gray-500 mt-1">Configure your serviceable delivery radius and view coverage analytics.</p>
+        </div>
+        <StatGridSkeleton count={4} cols="grid-cols-2 md:grid-cols-4" variant="light" />
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+          <SkeletonBox className="h-[340px] rounded-2xl" />
+          <SkeletonBox className="lg:col-span-2 h-[380px] sm:h-[520px] rounded-2xl" />
+        </div>
+      </div>
+    );
+  }
 
   // Prefer the up-to-date typed value, falling back to the last saved value so
   // the map always renders finite coordinates.
@@ -136,7 +153,7 @@ export default function AdminCoverage() {
   const customers = coverageStats?.customerMarkers || [];
 
   return (
-    <div className="animate-fadeIn">
+    <div>
       <div className="mb-6">
         <h1 className="text-2xl font-bold text-gray-800 flex items-center gap-2">
           <FiMap className="text-primary-600" /> Delivery Coverage Map
@@ -154,7 +171,7 @@ export default function AdminCoverage() {
               </div>
               <span className="text-xs text-gray-500">Total Customers</span>
             </div>
-            <p className="text-2xl font-bold text-gray-800">{stats.totalCustomers}</p>
+            <p className="text-2xl font-bold text-gray-800 tabular-nums">{stats.totalCustomers}</p>
           </div>
           <div className="bg-white rounded-xl border border-gray-100 p-4">
             <div className="flex items-center gap-2 mb-2">
@@ -163,7 +180,7 @@ export default function AdminCoverage() {
               </div>
               <span className="text-xs text-gray-500">Within Radius</span>
             </div>
-            <p className="text-2xl font-bold text-green-600">{stats.withinRadius}</p>
+            <p className="text-2xl font-bold text-green-600 tabular-nums">{stats.withinRadius}</p>
           </div>
           <div className="bg-white rounded-xl border border-gray-100 p-4">
             <div className="flex items-center gap-2 mb-2">
@@ -172,7 +189,7 @@ export default function AdminCoverage() {
               </div>
               <span className="text-xs text-gray-500">Outside Radius</span>
             </div>
-            <p className="text-2xl font-bold text-red-600">{stats.outsideRadius}</p>
+            <p className="text-2xl font-bold text-red-600 tabular-nums">{stats.outsideRadius}</p>
           </div>
           <div className="bg-white rounded-xl border border-gray-100 p-4">
             <div className="flex items-center gap-2 mb-2">
@@ -181,7 +198,7 @@ export default function AdminCoverage() {
               </div>
               <span className="text-xs text-gray-500">Avg Distance</span>
             </div>
-            <p className="text-2xl font-bold text-amber-600">{stats.avgDistance} KM</p>
+            <p className="text-2xl font-bold text-amber-600 tabular-nums">{stats.avgDistance} KM</p>
           </div>
         </div>
       )}
@@ -272,7 +289,7 @@ export default function AdminCoverage() {
               <button 
                 type="submit" 
                 disabled={saving}
-                className="w-full mt-4 flex items-center justify-center gap-2 py-2.5 bg-primary-600 text-white rounded-xl font-medium hover:bg-primary-700 disabled:opacity-50 transition-colors"
+                className="w-full mt-4 flex items-center justify-center gap-2 py-2.5 bg-primary-600 text-white rounded-xl font-medium hover:bg-primary-700 disabled:opacity-50 transition-colors min-w-[140px]"
               >
                 <FiSave /> {saving ? 'Saving...' : 'Save Settings'}
               </button>
@@ -310,8 +327,8 @@ export default function AdminCoverage() {
         {/* Live Map */}
         <div className="lg:col-span-2 space-y-4">
           {/* Map Controls */}
-          <div className="bg-white rounded-xl p-3 border border-gray-100 flex items-center justify-between">
-            <div className="flex items-center gap-4 text-xs">
+          <div className="bg-white rounded-xl p-3 border border-gray-100 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs">
               <span className="flex items-center gap-1.5">
                 <span className="w-3 h-3 bg-green-600 rounded-full inline-block"></span>
                 Shop ({settings.shopPlusCode || 'HW4C+XJ'})
@@ -331,7 +348,7 @@ export default function AdminCoverage() {
             </label>
           </div>
 
-          <div className="bg-white rounded-2xl p-2 border border-gray-100 shadow-sm overflow-hidden" style={{ height: '600px' }}>
+          <div className="bg-white rounded-2xl p-2 border border-gray-100 shadow-sm overflow-hidden h-[380px] sm:h-[520px] lg:h-[600px]">
             <MapContainer center={center} zoom={11} style={{ height: '100%', width: '100%', borderRadius: '12px' }}>
               <TileLayer
                 attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'

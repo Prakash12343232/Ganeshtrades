@@ -2,7 +2,7 @@ const express = require('express');
 const router = express.Router();
 const Notification = require('../models/Notification');
 const { protect, authorize } = require('../middleware/auth');
-const { pickFields } = require('../utils/security');
+const { pickFields, parseObjectId } = require('../utils/security');
 const { clientErrorMessage } = require('../utils/errors');
 
 const NOTIFICATION_FIELDS = ['title', 'message', 'type', 'recipient', 'recipientRole', 'link', 'metadata', 'priority'];
@@ -77,7 +77,8 @@ router.get('/', protect, async (req, res) => {
 // PUT /api/notifications/:id/read
 router.put('/:id/read', protect, async (req, res) => {
   try {
-    const notification = await Notification.findById(req.params.id);
+    const notificationId = parseObjectId(req.params.id, 'notificationId');
+    const notification = await Notification.findById(notificationId);
     if (!notification) return res.status(404).json({ success: false, message: 'Notification not found' });
     if (!userCanAccessNotification(req.user, notification)) {
       return res.status(403).json({ success: false, message: 'Not authorized to access this notification' });
@@ -95,7 +96,7 @@ router.put('/:id/read', protect, async (req, res) => {
     res.json({ success: true });
   } catch (error) {
     console.error('❌ notifications error:', error);
-    res.status(500).json({ success: false, message: clientErrorMessage(error) });
+    res.status(error.status || 500).json({ success: false, message: clientErrorMessage(error) });
   }
 });
 
@@ -145,7 +146,8 @@ router.delete('/clear-read', protect, async (req, res) => {
 // DELETE /api/notifications/:id - Delete single notification
 router.delete('/:id', protect, async (req, res) => {
   try {
-    const notification = await Notification.findById(req.params.id);
+    const notificationId = parseObjectId(req.params.id, 'notificationId');
+    const notification = await Notification.findById(notificationId);
     if (!notification) return res.status(404).json({ success: false, message: 'Notification not found' });
     // Admins/managers may delete any notification (intentional op). Other users may
     // delete only notifications targeted at them individually — never shared broadcasts.
@@ -154,11 +156,11 @@ router.delete('/:id', protect, async (req, res) => {
     if (!isStaff && !isOwnTargeted) {
       return res.status(403).json({ success: false, message: 'Not authorized' });
     }
-    await Notification.findByIdAndDelete(req.params.id);
+    await Notification.findByIdAndDelete(notificationId);
     res.json({ success: true, message: 'Notification deleted' });
   } catch (error) {
     console.error('❌ notifications error:', error);
-    res.status(500).json({ success: false, message: clientErrorMessage(error) });
+    res.status(error.status || 500).json({ success: false, message: clientErrorMessage(error) });
   }
 });
 

@@ -1,10 +1,15 @@
 const { clientErrorMessage } = require('../utils/errors');
+const logger = require('../utils/logger');
 
 const errorHandler = (err, req, res, next) => {
   let error = { ...err };
   error.message = err.message;
 
-  console.error('Error:', err);
+  logger.error('API request error', {
+    method: req?.method,
+    path: req?.originalUrl ? String(req.originalUrl).split('?')[0] : undefined,
+    error: err
+  });
 
   // Multer errors or custom file validation errors
   if (err.code === 'LIMIT_FILE_SIZE' || (err.message && (err.message.includes('image') || err.message.includes('Only image files') || err.message.includes('File size')))) {

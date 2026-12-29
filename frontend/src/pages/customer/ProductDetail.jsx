@@ -7,6 +7,8 @@ import toast from 'react-hot-toast';
 import { FiShoppingCart, FiMinus, FiPlus, FiStar, FiThumbsUp, FiCheckCircle, FiShield, FiTag } from 'react-icons/fi';
 import ProductImage from '../../components/common/ProductImage';
 import LooseOrderControl from '../../components/common/LooseOrderControl';
+import { DetailPageSkeleton } from '../../components/common/Skeleton';
+import EmptyState from '../../components/common/EmptyState';
 import { formatWeight, getDisplayRate, isWholesaleCustomer } from '../../utils/quantity';
 import { applySeo, DEFAULT_IMAGE, SITE_URL } from '../../utils/seo';
 
@@ -25,6 +27,7 @@ export default function ProductDetail() {
   const [loadingMore, setLoadingMore] = useState(false);
   const [myReview, setMyReview] = useState(null);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const [helpfulIds, setHelpfulIds] = useState(() => new Set());
   const { addToCart } = useCart();
   const { user } = useAuth();
 
@@ -180,17 +183,44 @@ export default function ProductDetail() {
   };
 
   const handleHelpful = async (reviewId) => {
+    const prevReviews = reviews;
+    const prevHelpfulIds = helpfulIds;
+    // Optimistically reflect the helpful vote immediately
+    setReviews(prev =>
+      prev.map(r => (r._id === reviewId ? { ...r, helpfulCount: (r.helpfulCount || 0) + 1 } : r))
+    );
+    setHelpfulIds(prev => {
+      const next = new Set(prev);
+      next.add(reviewId);
+      return next;
+    });
+
     try {
-      await markReviewHelpful(reviewId);
+      const res = await markReviewHelpful(reviewId);
+      const serverCount = res?.data?.data?.helpfulCount;
+      if (typeof serverCount === 'number') {
+        setReviews(prev => prev.map(r => (r._id === reviewId ? { ...r, helpfulCount: serverCount } : r)));
+      }
       toast.success('Marked as helpful!');
-      setReviews(prev => prev.map(r => r._id === reviewId ? { ...r, helpfulCount: (r.helpfulCount || 0) + 1 } : r));
     } catch {
+      setReviews(prevReviews);
+      setHelpfulIds(prevHelpfulIds);
       toast.error('Failed to update');
     }
   };
 
-  if (loading) return <div className="flex justify-center py-20"><div className="animate-spin rounded-full h-12 w-12 border-t-2 border-mint-400"></div></div>;
-  if (!product) return <div className="text-center py-20 text-slate-400">Product not found</div>;
+  if (loading) return <DetailPageSkeleton />;
+  if (!product) {
+    return (
+      <EmptyState
+        icon="📦"
+        title="Product not found"
+        description="This item may have been removed or the link is outdated."
+        action={{ label: 'Browse Products', to: '/products' }}
+        secondaryAction={{ label: 'Go Home', to: '/' }}
+      />
+    );
+  }
 
   const imagesList = (product.images && product.images.length > 0)
     ? product.images
@@ -305,26 +335,26 @@ export default function ProductDetail() {
               {isLoose ? (
                 <LooseOrderControl product={product} large />
               ) : (
-                <div className="flex items-center gap-4">
-                  <div className="flex items-center border border-navy-700 rounded-xl overflow-hidden bg-navy-950">
-                    <button onClick={() => setQuantity(Math.max(1, quantity - 1))} className="p-3 hover:bg-navy-800 text-slate-200"><FiMinus /></button>
-                    <span className="px-5 font-bold text-white text-base">{quantity}</span>
-                    <button onClick={() => setQuantity(Math.min(product.stock, quantity + 1))} className="p-3 hover:bg-navy-800 text-slate-200"><FiPlus /></button>
+                <div className="flex flex-col sm:flex-row sm:items-center gap-3 sm:gap-4">
+                  <div className="flex items-center justify-between sm:justify-start border border-navy-700 rounded-xl overflow-hidden bg-navy-950 w-full sm:w-auto">
+                    <button type="button" onClick={() => setQuantity(Math.max(1, quantity - 1))} aria-label="Decrease quantity" className="p-3 hover:bg-navy-800 text-slate-200"><FiMinus /></button>
+                    <span className="px-5 font-bold text-white text-base tabular-nums min-w-[3.25rem] text-center">{quantity}</span>
+                    <button type="button" onClick={() => setQuantity(Math.min(product.stock, quantity + 1))} aria-label="Increase quantity" className="p-3 hover:bg-navy-800 text-slate-200"><FiPlus /></button>
                   </div>
 
                   <button
                     onClick={() => addToCart(product, quantity, { user })}
                     disabled={product.stock === 0}
-                    className="flex-1 flex items-center justify-center gap-2 py-3.5 bg-mint-500 text-navy-950 rounded-xl font-extrabold hover:bg-mint-400 transition-all disabled:opacity-40 shadow-lg shadow-mint-500/20"
+                    className="flex-1 flex items-center justify-center gap-2 py-3.5 px-5 min-h-[3rem] bg-mint-500 text-navy-950 rounded-xl font-extrabold hover:bg-mint-400 transition-all disabled:opacity-40 shadow-lg shadow-mint-500/20"
                     id="add-to-cart-btn"
                   >
-                    <FiShoppingCart className="w-5 h-5" /> {product.stock === 0 ? 'Out of Stock' : 'Add to Cart'}
+                    <FiShoppingCart className="w-5 h-5 shrink-0" /> {product.stock === 0 ? 'Out of Stock' : 'Add to Cart'}
                   </button>
                 </div>
               )}
 
               {/* Stock availability status */}
-              <div className="flex items-center justify-between text-xs text-slate-400 pt-2 border-t border-navy-800">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400 pt-2 border-t border-navy-800">
                 <span>
                   Status:{' '}
                   <strong className={!lowOnStock && !soldOut ? 'text-mint-400' : !soldOut ? 'text-amber-400' : 'text-rose-400'}>
@@ -336,7 +366,7 @@ export default function ProductDetail() {
                   </strong>
                 </span>
                 <span className="flex items-center gap-1 text-slate-400">
-                  <FiShield className="text-mint-400" /> 100% Genuine Guaranteed
+                  <FiShield className="text-mint-400 shrink-0" /> 100% Genuine Guaranteed
                 </span>
               </div>
             </div>
@@ -345,13 +375,13 @@ export default function ProductDetail() {
       </div>
 
       {/* Reviews & Ratings Section */}
-      <div className="bg-navy-900 rounded-3xl shadow-2xl border border-navy-800 p-6 md:p-8 space-y-6">
+      <div className="bg-navy-900 rounded-3xl shadow-2xl border border-navy-800 p-5 sm:p-6 md:p-8 space-y-6">
         <h2 className="text-xl font-bold text-white">Customer Reviews & Ratings</h2>
 
         {/* Rating Breakdown */}
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-6 bg-navy-950 p-6 rounded-2xl border border-navy-800">
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-6 bg-navy-950 p-5 sm:p-6 rounded-2xl border border-navy-800">
           <div className="flex flex-col items-center justify-center text-center">
-            <span className="text-5xl font-extrabold text-white">{product.avgRating || '0.0'}</span>
+            <span className="text-5xl font-extrabold text-white tabular-nums">{product.avgRating || '0.0'}</span>
             <div className="flex my-2">
               {[1, 2, 3, 4, 5].map((_, i) => (
                 <FiStar key={i} className={`w-4 h-4 ${i < Math.round(product.avgRating || 0) ? 'text-amber-400 fill-amber-400' : 'text-slate-700'}`} />
@@ -371,7 +401,7 @@ export default function ProductDetail() {
                   <div className="flex-1 h-2 bg-navy-800 rounded-full overflow-hidden">
                     <div className="h-full bg-mint-400 rounded-full transition-all" style={{ width: `${pct}%` }} />
                   </div>
-                  <span className="w-10 text-slate-400 text-right">{pct}%</span>
+                  <span className="w-10 text-slate-400 text-right tabular-nums">{pct}%</span>
                 </div>
               );
             })}
@@ -381,7 +411,7 @@ export default function ProductDetail() {
         {/* My Review / Add Review Form */}
         {user ? (
           myReview ? (
-            <form onSubmit={handleUpdateReview} className="p-6 bg-navy-950 rounded-2xl border border-amber-500/30 space-y-4">
+            <form onSubmit={handleUpdateReview} className="p-5 sm:p-6 bg-navy-950 rounded-2xl border border-amber-500/30 space-y-4">
               <div className="flex items-center justify-between gap-3 flex-wrap">
                 <h3 className="text-sm font-bold text-white">Your Review</h3>
                 <span className={`px-3 py-1 rounded-full text-[11px] font-semibold capitalize ${myReview.status === 'approved' ? 'bg-mint-500/20 text-mint-300 border border-mint-500/30' : myReview.status === 'rejected' ? 'bg-rose-500/20 text-rose-300 border border-rose-500/30' : 'bg-amber-500/20 text-amber-300 border border-amber-500/30'}`}>
@@ -395,7 +425,7 @@ export default function ProductDetail() {
                     ? 'Your previous review was rejected by the seller. Edit it below to resubmit for approval.'
                     : 'You have already reviewed this product. Update or delete it below.'}
               </p>
-              <div className="flex items-center gap-3">
+              <div className="flex items-center gap-3 flex-wrap">
                 <span className="text-xs font-semibold text-slate-300">Your Rating:</span>
                 <div className="flex gap-1">
                   {[1, 2, 3, 4, 5].map(s => (
@@ -422,7 +452,7 @@ export default function ProductDetail() {
                 <button
                   type="submit"
                   disabled={submittingReview}
-                  className="px-6 py-2.5 bg-mint-500 text-navy-950 rounded-xl text-sm font-bold hover:bg-mint-400 transition-all disabled:opacity-50 shadow-md shadow-mint-500/20"
+                  className="px-6 py-2.5 min-w-[140px] bg-mint-500 text-navy-950 rounded-xl text-sm font-bold hover:bg-mint-400 transition-all disabled:opacity-50 shadow-md shadow-mint-500/20"
                   id="update-review-btn"
                 >
                   {submittingReview ? 'Saving...' : 'Update Review'}
@@ -433,7 +463,7 @@ export default function ProductDetail() {
                       type="button"
                       onClick={handleDeleteReview}
                       disabled={submittingReview}
-                      className="px-4 py-2.5 bg-rose-600 text-white rounded-xl text-sm font-semibold hover:bg-rose-500 transition-all disabled:opacity-50"
+                      className="px-4 py-2.5 min-w-[140px] bg-rose-600 text-white rounded-xl text-sm font-semibold hover:bg-rose-500 transition-all disabled:opacity-50"
                     >
                       Yes, Delete Review
                     </button>
@@ -459,9 +489,9 @@ export default function ProductDetail() {
               <p className="text-[11px] text-slate-500">Note: Updated reviews are re-moderated before appearing publicly.</p>
             </form>
           ) : (
-            <form onSubmit={handleReview} className="p-6 bg-navy-950 rounded-2xl border border-navy-800 space-y-4">
+            <form onSubmit={handleReview} className="p-5 sm:p-6 bg-navy-950 rounded-2xl border border-navy-800 space-y-4">
               <h3 className="text-sm font-bold text-white">Write a Review</h3>
-              <div className="flex items-center gap-3">
+              <div className="flex items-center gap-3 flex-wrap">
                 <span className="text-xs font-semibold text-slate-300">Your Rating:</span>
                 <div className="flex gap-1">
                   {[1, 2, 3, 4, 5].map(s => (
@@ -487,7 +517,7 @@ export default function ProductDetail() {
               <button
                 type="submit"
                 disabled={submittingReview}
-                className="px-6 py-2.5 bg-mint-500 text-navy-950 rounded-xl text-sm font-bold hover:bg-mint-400 transition-all disabled:opacity-50 shadow-md shadow-mint-500/20"
+                className="px-6 py-2.5 min-w-[140px] bg-mint-500 text-navy-950 rounded-xl text-sm font-bold hover:bg-mint-400 transition-all disabled:opacity-50 shadow-md shadow-mint-500/20"
                 id="submit-review-btn"
               >
                 {submittingReview ? 'Submitting...' : 'Submit Review'}
@@ -504,59 +534,71 @@ export default function ProductDetail() {
         {/* Reviews List */}
         <div className="space-y-4 pt-2">
           {reviews.length === 0 ? (
-            <p className="text-slate-400 text-center py-6">No approved reviews yet for this product.</p>
+            <EmptyState
+              compact
+              icon={<FiStar className="w-6 h-6" />}
+              title="No approved reviews yet"
+              description={user ? 'Be the first to share your thoughts using the review box above.' : 'Sign in to leave a review or browse more products.'}
+              action={user ? undefined : { label: 'Sign In to Review', to: '/login' }}
+              secondaryAction={{ label: 'Browse More Products', to: '/products' }}
+            />
           ) : (
             <>
-              {reviews.map(review => (
-                <div key={review._id} className="p-5 bg-navy-950 rounded-2xl border border-navy-800 space-y-3">
-                  <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-3">
-                      <div className="w-9 h-9 bg-mint-500/10 border border-mint-500/30 text-mint-400 rounded-full flex items-center justify-center font-bold text-sm">
-                        {review.user?.name?.[0] || 'U'}
+              {reviews.map(review => {
+                const isHelpful = helpfulIds.has(review._id);
+                return (
+                  <div key={review._id} className="p-4 sm:p-5 bg-navy-950 rounded-2xl border border-navy-800 space-y-3">
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <div className="flex items-center gap-3 min-w-0">
+                        <div className="w-9 h-9 bg-mint-500/10 border border-mint-500/30 text-mint-400 rounded-full flex items-center justify-center font-bold text-sm shrink-0">
+                          {review.user?.name?.[0] || 'U'}
+                        </div>
+                        <div className="min-w-0">
+                          <h4 className="font-semibold text-sm text-white truncate">{review.user?.name || 'Customer'}</h4>
+                          <p className="text-[11px] text-slate-400">{new Date(review.createdAt).toLocaleDateString('en-IN')}</p>
+                        </div>
                       </div>
-                      <div>
-                        <h4 className="font-semibold text-sm text-white">{review.user?.name || 'Customer'}</h4>
-                        <p className="text-[11px] text-slate-400">{new Date(review.createdAt).toLocaleDateString('en-IN')}</p>
+                      <div className="flex shrink-0">
+                        {[...Array(5)].map((_, i) => (
+                          <span key={i} className={`text-sm ${i < review.rating ? 'text-amber-400' : 'text-slate-700'}`}>★</span>
+                        ))}
                       </div>
                     </div>
-                    <div className="flex">
-                      {[...Array(5)].map((_, i) => (
-                        <span key={i} className={`text-sm ${i < review.rating ? 'text-amber-400' : 'text-slate-700'}`}>★</span>
-                      ))}
-                    </div>
+
+                    <p className="text-sm text-slate-300 sm:pl-12">{review.comment}</p>
+
+                    {/* Admin Response */}
+                    {review.adminResponse && (
+                      <div className="sm:ml-12 p-3 bg-navy-900 rounded-xl border border-mint-500/20 text-xs space-y-1">
+                        <span className="font-semibold text-mint-400 flex items-center gap-1">
+                          <FiCheckCircle className="text-mint-400" /> Seller Response
+                        </span>
+                        <p className="text-slate-300">{review.adminResponse}</p>
+                      </div>
+                    )}
+
+                    {/* Helpful Button — requires login; the backend endpoint is protect-guarded */}
+                    {user && (
+                      <div className="flex justify-end pr-1">
+                        <button
+                          type="button"
+                          onClick={() => handleHelpful(review._id)}
+                          aria-pressed={isHelpful}
+                          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-colors min-w-[104px] justify-center tabular-nums ${isHelpful ? 'bg-mint-500/15 text-mint-300 border border-mint-500/30' : 'text-slate-400 hover:text-mint-400 hover:bg-navy-900'}`}
+                        >
+                          <FiThumbsUp /> Helpful ({review.helpfulCount || 0})
+                        </button>
+                      </div>
+                    )}
                   </div>
-
-                  <p className="text-sm text-slate-300 pl-12">{review.comment}</p>
-
-                  {/* Admin Response */}
-                  {review.adminResponse && (
-                    <div className="ml-12 p-3 bg-navy-900 rounded-xl border border-mint-500/20 text-xs space-y-1">
-                      <span className="font-semibold text-mint-400 flex items-center gap-1">
-                        <FiCheckCircle className="text-mint-400" /> Seller Response
-                      </span>
-                      <p className="text-slate-300">{review.adminResponse}</p>
-                    </div>
-                  )}
-
-                  {/* Helpful Button — requires login; the backend endpoint is protect-guarded */}
-                  {user && (
-                    <div className="flex justify-end pr-2">
-                      <button
-                        onClick={() => handleHelpful(review._id)}
-                        className="flex items-center gap-1.5 text-xs text-slate-400 hover:text-mint-400 font-medium transition-colors"
-                      >
-                        <FiThumbsUp /> Helpful ({review.helpfulCount || 0})
-                      </button>
-                    </div>
-                  )}
-                </div>
-              ))}
+                );
+              })}
               {reviewHasMore && (
                 <div className="flex justify-center pt-2">
                   <button
                     onClick={handleLoadMoreReviews}
                     disabled={loadingMore}
-                    className="px-6 py-2.5 bg-navy-900 border border-mint-500/40 text-mint-400 rounded-xl text-sm font-semibold hover:bg-mint-500/10 disabled:opacity-50 transition-all"
+                    className="px-6 py-2.5 min-w-[170px] bg-navy-900 border border-mint-500/40 text-mint-400 rounded-xl text-sm font-semibold hover:bg-mint-500/10 disabled:opacity-50 transition-all"
                     id="load-more-reviews"
                   >
                     {loadingMore ? 'Loading...' : 'Load More Reviews'}

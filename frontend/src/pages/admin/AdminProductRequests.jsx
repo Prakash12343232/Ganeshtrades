@@ -17,6 +17,9 @@ import {
   FiMessageSquare,
   FiUsers
 } from 'react-icons/fi';
+import { useDebounce } from '../../utils/useDebounce';
+import { CardListSkeleton } from '../../components/common/Skeleton';
+import EmptyState from '../../components/common/EmptyState';
 
 const STATUS_BADGE = {
   pending: 'bg-amber-500/15 text-amber-300 border-amber-500/30',
@@ -70,6 +73,7 @@ export default function AdminProductRequests() {
   const [pagination, setPagination] = useState({ total: 0, page: 1, pages: 1 });
   const [statusFilter, setStatusFilter] = useState('all');
   const [search, setSearch] = useState('');
+  const debouncedSearch = useDebounce(search, 300);
   const [loading, setLoading] = useState(true);
 
   // Action modals
@@ -92,7 +96,7 @@ export default function AdminProductRequests() {
     setLoading(true);
     try {
       const params = { status: statusFilter, page, limit: 25 };
-      if (search.trim()) params.search = search.trim();
+      if (debouncedSearch.trim()) params.search = debouncedSearch.trim();
       const { data } = await getProductRequests(params);
       setRequests(data.data || []);
       setGroupedSummary(data.groupedSummary || []);
@@ -103,7 +107,7 @@ export default function AdminProductRequests() {
     } finally {
       setLoading(false);
     }
-  }, [statusFilter, search]);
+  }, [statusFilter, debouncedSearch]);
 
   useEffect(() => {
     fetchRequests(1);
@@ -172,17 +176,30 @@ export default function AdminProductRequests() {
   };
 
   const handleFulfill = async (req) => {
+    const prevRequests = requests;
+    const prevCounts = counts;
+    const prevStatus = req.status;
+    setRequests(curr => curr.map(r => (r._id === req._id ? { ...r, status: 'fulfilled' } : r)));
+    if (prevStatus && prevStatus !== 'fulfilled') {
+      setCounts(curr => ({
+        ...curr,
+        [prevStatus]: Math.max(0, (curr[prevStatus] || 0) - 1),
+        fulfilled: (curr.fulfilled || 0) + 1
+      }));
+    }
     try {
       await fulfillProductRequest(req._id);
       toast.success(`"${req.productName}" marked as In Stock & customer notified`);
       fetchRequests(pagination.page);
     } catch (err) {
+      setRequests(prevRequests);
+      setCounts(prevCounts);
       toast.error(err.response?.data?.message || 'Failed to mark fulfilled');
     }
   };
 
   return (
-    <div className="space-y-6 animate-fadeIn">
+    <div className="space-y-6">
       {/* Header & KPI summary */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
@@ -190,11 +207,11 @@ export default function AdminProductRequests() {
           <p className="text-sm text-slate-400">Review demanded items, track grouped demand, and send ETA or availability alerts</p>
         </div>
 
-        <div className="flex bg-navy-900 border border-navy-800 rounded-xl p-1 w-fit">
+        <div className="flex bg-navy-900 border border-navy-800 rounded-xl p-1 w-full sm:w-fit overflow-x-auto">
           <button
             type="button"
             onClick={() => setViewMode('requests')}
-            className={`flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs font-bold transition-all ${
+            className={`flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs font-bold whitespace-nowrap transition-all ${
               viewMode === 'requests' ? 'bg-mint-500 text-navy-950' : 'text-slate-400 hover:text-white'
             }`}
           >
@@ -203,7 +220,7 @@ export default function AdminProductRequests() {
           <button
             type="button"
             onClick={() => setViewMode('grouped')}
-            className={`flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs font-bold transition-all ${
+            className={`flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs font-bold whitespace-nowrap transition-all ${
               viewMode === 'grouped' ? 'bg-mint-500 text-navy-950' : 'text-slate-400 hover:text-white'
             }`}
           >
@@ -227,55 +244,62 @@ export default function AdminProductRequests() {
             className={`text-left bg-navy-900 rounded-2xl border p-4 hover:bg-navy-850 transition-all ${k.cls}`}
           >
             <p className="text-xs text-slate-400">{k.label}</p>
-            <p className={`text-2xl font-extrabold mt-1 ${k.cls.split(' ')[0]}`}>{k.val || 0}</p>
+            <p className={`text-2xl font-extrabold mt-1 tabular-nums ${k.cls.split(' ')[0]}`}>{k.val || 0}</p>
           </button>
         ))}
       </div>
 
       {viewMode === 'grouped' ? (
         <div className="bg-navy-900 border border-navy-800 rounded-2xl overflow-hidden">
-          <div className="px-5 py-4 border-b border-navy-800 flex items-center justify-between">
+          <div className="px-5 py-4 border-b border-navy-800 flex items-center justify-between flex-wrap gap-2">
             <h2 className="font-bold text-white flex items-center gap-2">
               <FiUsers className="text-mint-400" /> Duplicate-Grouped Product Demand
             </h2>
             <span className="text-xs text-slate-400">Sorted by pending demand</span>
           </div>
-          <div className="overflow-x-auto">
-            <table className="w-full text-sm text-slate-300">
-              <thead>
-                <tr className="bg-navy-950 border-b border-navy-800 text-slate-400 text-xs">
-                  <th className="text-left py-3 px-4 font-semibold">Requested Item</th>
-                  <th className="text-left py-3 px-4 font-semibold">Brand / Pack</th>
-                  <th className="text-left py-3 px-4 font-semibold">Total Requests</th>
-                  <th className="text-left py-3 px-4 font-semibold">Pending</th>
-                  <th className="text-left py-3 px-4 font-semibold">Total Qty</th>
-                  <th className="text-left py-3 px-4 font-semibold">Unique Customers</th>
-                  <th className="text-left py-3 px-4 font-semibold">Latest</th>
-                </tr>
-              </thead>
-              <tbody>
-                {groupedSummary.map((g) => (
-                  <tr key={g.normalizedKey} className="border-b border-navy-800/60 hover:bg-navy-950/60">
-                    <td className="py-3 px-4 font-bold text-white">{g.sampleName}</td>
-                    <td className="py-3 px-4 text-xs text-slate-400">{[g.brand, g.packSize].filter(Boolean).join(' · ') || '—'}</td>
-                    <td className="py-3 px-4 font-semibold">{g.totalRequests}</td>
-                    <td className="py-3 px-4">
-                      <span className={`px-2 py-0.5 rounded-full text-xs font-bold ${g.pendingRequests > 0 ? 'bg-amber-500/20 text-amber-300' : 'bg-navy-850 text-slate-400'}`}>
-                        {g.pendingRequests}
-                      </span>
-                    </td>
-                    <td className="py-3 px-4 text-mint-400 font-bold">{g.totalQuantityRequested}</td>
-                    <td className="py-3 px-4">{g.uniqueCustomerCount}</td>
-                    <td className="py-3 px-4 text-xs text-slate-400">
-                      {g.latestRequestAt ? new Date(g.latestRequestAt).toLocaleDateString('en-IN') : '—'}
-                    </td>
+          {groupedSummary.length === 0 ? (
+            <EmptyState
+              compact
+              icon={<FiLayers />}
+              title="No grouped product requests yet"
+              description="Duplicate item requests from multiple customers will automatically aggregate here."
+              action={{ label: 'View All Requests', onClick: () => setViewMode('requests') }}
+            />
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm text-slate-300">
+                <thead>
+                  <tr className="bg-navy-950 border-b border-navy-800 text-slate-400 text-xs">
+                    <th className="text-left py-3 px-4 font-semibold">Requested Item</th>
+                    <th className="text-left py-3 px-4 font-semibold">Brand / Pack</th>
+                    <th className="text-left py-3 px-4 font-semibold">Total Requests</th>
+                    <th className="text-left py-3 px-4 font-semibold">Pending</th>
+                    <th className="text-left py-3 px-4 font-semibold">Total Qty</th>
+                    <th className="text-left py-3 px-4 font-semibold">Unique Customers</th>
+                    <th className="text-left py-3 px-4 font-semibold">Latest</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-          {groupedSummary.length === 0 && (
-            <div className="text-center py-12 text-slate-400">No grouped product requests yet.</div>
+                </thead>
+                <tbody>
+                  {groupedSummary.map((g) => (
+                    <tr key={g.normalizedKey} className="border-b border-navy-800/60 hover:bg-navy-950/60">
+                      <td className="py-3 px-4 font-bold text-white">{g.sampleName}</td>
+                      <td className="py-3 px-4 text-xs text-slate-400">{[g.brand, g.packSize].filter(Boolean).join(' · ') || '—'}</td>
+                      <td className="py-3 px-4 font-semibold tabular-nums">{g.totalRequests}</td>
+                      <td className="py-3 px-4">
+                        <span className={`px-2 py-0.5 rounded-full text-xs font-bold tabular-nums ${g.pendingRequests > 0 ? 'bg-amber-500/20 text-amber-300' : 'bg-navy-850 text-slate-400'}`}>
+                          {g.pendingRequests}
+                        </span>
+                      </td>
+                      <td className="py-3 px-4 text-mint-400 font-bold tabular-nums">{g.totalQuantityRequested}</td>
+                      <td className="py-3 px-4 tabular-nums">{g.uniqueCustomerCount}</td>
+                      <td className="py-3 px-4 text-xs text-slate-400">
+                        {g.latestRequestAt ? new Date(g.latestRequestAt).toLocaleDateString('en-IN') : '—'}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           )}
         </div>
       ) : (
@@ -313,11 +337,17 @@ export default function AdminProductRequests() {
 
           {/* Requests Table */}
           {loading ? (
-            <div className="text-center py-16 text-slate-400">Loading product requests...</div>
+            <CardListSkeleton count={4} />
           ) : requests.length === 0 ? (
-            <div className="bg-navy-900 border border-navy-800 rounded-2xl p-12 text-center text-slate-400">
-              No product requests match the current filter.
-            </div>
+            <EmptyState
+              icon={<FiPackage />}
+              title="No product requests found"
+              description={statusFilter !== 'all' || search ? 'Try clearing the search query or choosing another status.' : 'Customer item requests will appear here as they are submitted.'}
+              action={(statusFilter !== 'all' || search) ? {
+                label: 'Reset Filters',
+                onClick: () => { setStatusFilter('all'); setSearch(''); }
+              } : undefined}
+            />
           ) : (
             <div className="space-y-3">
               {requests.map((req) => {
@@ -399,7 +429,7 @@ export default function AdminProductRequests() {
               })}
 
               {pagination.pages > 1 && (
-                <div className="flex justify-center gap-2 pt-2">
+                <div className="flex justify-center gap-2 pt-2 flex-wrap">
                   {Array.from({ length: pagination.pages }, (_, i) => (
                     <button
                       key={i + 1}

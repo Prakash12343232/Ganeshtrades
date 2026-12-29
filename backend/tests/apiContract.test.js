@@ -31,7 +31,9 @@ const ROUTE_MOUNTS = {
   'khata.js': '/api/khata',
   'productRequests.js': '/api/product-requests',
   'supplierBills.js': '/api/supplier-bills',
-  'grahak.js': '/api/grahak'
+  'grahak.js': '/api/grahak',
+  'jobs.js': '/api/jobs',
+  'metrics.js': '/api/metrics'
 };
 
 // Endpoints consumed OUTSIDE services/api.js (e.g. media URLs built by utils/mediaUrl.js)

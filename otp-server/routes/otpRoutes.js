@@ -5,7 +5,9 @@ const authenticateOtpService = require('../middleware/authMiddleware');
 const {
   sendOtpController,
   verifyOtpController,
-  healthController
+  healthController,
+  livenessController,
+  readinessController
 } = require('../controllers/otpController');
 
 // Rate limiters for IP-level anti-abuse protection
@@ -14,6 +16,7 @@ const sendRateLimiter = rateLimit({
   max: 15,
   standardHeaders: true,
   legacyHeaders: false,
+  validate: { xForwardedForHeader: false, trustProxy: false },
   message: {
     success: false,
     message: 'Too many OTP send requests from this IP address. Please try again after 15 minutes.'
@@ -25,6 +28,7 @@ const verifyRateLimiter = rateLimit({
   max: 30,
   standardHeaders: true,
   legacyHeaders: false,
+  validate: { xForwardedForHeader: false, trustProxy: false },
   message: {
     success: false,
     verified: false,
@@ -32,8 +36,10 @@ const verifyRateLimiter = rateLimit({
   }
 });
 
-// Health check endpoint (public, unauthenticated)
+// Health check endpoints (public, unauthenticated)
 router.get('/health', healthController);
+router.get('/health/live', livenessController);
+router.get('/health/ready', readinessController);
 
 // Send OTP endpoint (requires server-to-server authentication & rate limiting)
 router.post('/otp/send', sendRateLimiter, authenticateOtpService, sendOtpController);

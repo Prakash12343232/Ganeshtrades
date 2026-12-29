@@ -32,6 +32,7 @@ const productSchema = new mongoose.Schema({
     url: String,
     public_id: String,
     fileId: String,
+    filename: String,
     storageProvider: {
       type: String,
       enum: ['cloudinary', 'gridfs', 'local'],
@@ -41,6 +42,12 @@ const productSchema = new mongoose.Schema({
     height: Number,
     mimeType: String,
     size: Number,
+    originalUrl: String,
+    originalPublic_id: String,
+    originalFileId: String,
+    originalFilename: String,
+    originalMimeType: String,
+    originalSize: Number,
     isPrimary: { type: Boolean, default: false }
   }],
   isFeatured: {

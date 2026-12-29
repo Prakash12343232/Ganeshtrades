@@ -1,7 +1,13 @@
 const axios = require('axios');
+const mongoose = require('mongoose');
 const { normalizeMobile } = require('./security');
+const { getCircuitBreaker, CircuitOpenError } = require('./circuitBreaker');
 
 const GRAPH_API_VERSION = process.env.WHATSAPP_GRAPH_VERSION || 'v20.0';
+const whatsappBreaker = getCircuitBreaker('whatsapp_cloud_api', {
+  failureThreshold: 5,
+  resetTimeoutMs: 30000
+});
 
 function getWhatsAppConfig() {
   const accessToken = (process.env.WHATSAPP_ACCESS_TOKEN || '').trim();
@@ -17,24 +23,51 @@ function isWhatsAppConfigured() {
   return getWhatsAppConfig().configured;
 }
 
+function isTransientWhatsAppError(err) {
+  if (err instanceof CircuitOpenError) return true;
+  const status = err?.response?.status;
+  if (typeof status === 'number' && status >= 400 && status < 500 && status !== 429 && status !== 408) {
+    return false;
+  }
+  return true;
+}
+
+async function queueRetryNotification(params, targetMeta = {}) {
+  if (mongoose.connection?.readyState !== 1) return null;
+  try {
+    const { enqueueJob } = require('../services/jobQueue');
+    const { job } = await enqueueJob(
+      'whatsapp_notification',
+      {
+        mobile: params.mobile,
+        hasConsent: Boolean(params.hasConsent),
+        text: params.text,
+        templateName: params.templateName || '',
+        templateParams: params.templateParams || [],
+        targetModel: targetMeta.targetModel || null,
+        targetId: targetMeta.targetId || null
+      },
+      { maxAttempts: 4, backoffMs: 5000, delayMs: 2000 }
+    );
+    return job._id ? String(job._id) : null;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Send a message via Official Meta WhatsApp Business Cloud API.
- * Never simulates success when unconfigured or when consent is absent.
- *
- * @param {object} params
- * @param {string} params.mobile - 10-digit Indian mobile number
- * @param {boolean} params.hasConsent - explicit customer WhatsApp opt-in
- * @param {string} params.text - message body
- * @param {string} [params.templateName] - optional approved Meta template name
- * @param {string[]} [params.templateParams] - optional template body parameters
- * @returns {Promise<{attempted: boolean, sent: boolean, status: string, configured: boolean, provider: string, messageId: string|null, error: string|null, attemptedAt: Date}>}
+ * Protected by a circuit breaker and auto-queues transient failures for retry.
  */
 async function sendWhatsAppMessage({
   mobile,
   hasConsent = false,
   text,
   templateName = '',
-  templateParams = []
+  templateParams = [],
+  skipAutoRetryQueue = false,
+  targetModel = null,
+  targetId = null
 }) {
   const attemptedAt = new Date();
   const { accessToken, phoneNumberId, configured } = getWhatsAppConfig();
@@ -112,13 +145,15 @@ async function sendWhatsAppMessage({
 
   try {
     const url = `https://graph.facebook.com/${GRAPH_API_VERSION}/${encodeURIComponent(phoneNumberId)}/messages`;
-    const response = await axios.post(url, payload, {
-      headers: {
-        Authorization: `Bearer ${accessToken}`,
-        'Content-Type': 'application/json'
-      },
-      timeout: 10000
-    });
+    const response = await whatsappBreaker.execute(() =>
+      axios.post(url, payload, {
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          'Content-Type': 'application/json'
+        },
+        timeout: 10000
+      })
+    );
 
     const messageId = response?.data?.messages?.[0]?.id || null;
     if (!messageId) {
@@ -145,15 +180,29 @@ async function sendWhatsAppMessage({
       attemptedAt
     };
   } catch (err) {
+    const isCircuitOpen = err instanceof CircuitOpenError;
+    const retryable = isTransientWhatsAppError(err);
     const apiErr = err?.response?.data?.error?.message || err?.message || 'WhatsApp delivery error';
+
+    let retryJobId = null;
+    if (retryable && !skipAutoRetryQueue) {
+      retryJobId = await queueRetryNotification(
+        { mobile: normalized, hasConsent, text, templateName, templateParams },
+        { targetModel, targetId }
+      );
+    }
+
     return {
-      attempted: true,
+      attempted: !isCircuitOpen,
       sent: false,
-      status: 'failed',
+      status: isCircuitOpen ? 'circuit_open' : 'failed',
       configured: true,
       provider: 'whatsapp_cloud_api',
       messageId: null,
       error: apiErr,
+      retryable,
+      retryQueued: Boolean(retryJobId),
+      retryJobId,
       attemptedAt
     };
   }

@@ -2,6 +2,12 @@
 
 const crypto = require('crypto');
 const { redactSecrets, wrapUntrustedData, sanitizeUntrustedContent } = require('./safetyGuard');
+const { getCircuitBreaker, CircuitOpenError } = require('../../utils/circuitBreaker');
+
+const openRouterBreaker = getCircuitBreaker('openrouter_ai', {
+  failureThreshold: 4,
+  resetTimeoutMs: 30000
+});
 
 const OPENROUTER_ENDPOINT = 'https://openrouter.ai/api/v1/chat/completions';
 const DEFAULT_MODEL = 'openrouter/free';
@@ -297,6 +303,12 @@ class OpenRouterProvider {
         return { source: 'cancelled', resultsMap: null, reason: 'cancelled' };
       }
 
+      if (!openRouterBreaker.canRequest()) {
+        this.recordError('OpenRouter circuit breaker is open. Falling back offline.');
+        this.stats.fallbacksUsed += personas.length;
+        return { source: 'offline_fallback', resultsMap: null, reason: 'circuit_open' };
+      }
+
       const controller = new AbortController();
       const timeoutId = setTimeout(() => controller.abort(), cfg.timeoutMs);
       const onParentAbort = () => controller.abort();
@@ -304,16 +316,25 @@ class OpenRouterProvider {
 
       try {
         this.stats.requestsSent += 1;
-        const response = await this.fetchFn(cfg.endpoint, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${apiKey}`,
-            'HTTP-Referer': 'https://ganeshtrades.vercel.app',
-            'X-Title': 'GRAHAK AI - Ganesh Trades Simulator'
-          },
-          body: JSON.stringify(requestBody),
-          signal: controller.signal
+        const response = await openRouterBreaker.execute(async () => {
+          const res = await this.fetchFn(cfg.endpoint, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${apiKey}`,
+              'HTTP-Referer': 'https://ganeshtrades.vercel.app',
+              'X-Title': 'GRAHAK AI - Ganesh Trades Simulator'
+            },
+            body: JSON.stringify(requestBody),
+            signal: controller.signal
+          });
+          if (res.status === 429 || res.status >= 500) {
+            const err = new Error(`OpenRouter HTTP ${res.status}`);
+            err.status = res.status;
+            err.httpResponse = res;
+            throw err;
+          }
+          return res;
         });
 
         clearTimeout(timeoutId);
@@ -321,20 +342,6 @@ class OpenRouterProvider {
 
         if (response.status === 401 || response.status === 403) {
           this.recordError(`OpenRouter auth failed with HTTP ${response.status}. Falling back offline.`);
-          this.stats.fallbacksUsed += personas.length;
-          return { source: 'offline_fallback', resultsMap: null, reason: `openrouter_http_${response.status}` };
-        }
-
-        if (response.status === 429 || response.status >= 500) {
-          this.recordError(`OpenRouter returned HTTP ${response.status} on attempt ${attempt + 1}.`);
-          if (attempt < cfg.maxRetries) {
-            const retryAfter = Number.parseInt(response.headers?.get?.('retry-after') || '', 10);
-            const delayMs = Number.isFinite(retryAfter) && retryAfter > 0
-              ? Math.min(5000, retryAfter * 1000)
-              : Math.min(4000, 400 * (2 ** attempt));
-            await this.sleep(delayMs);
-            continue;
-          }
           this.stats.fallbacksUsed += personas.length;
           return { source: 'offline_fallback', resultsMap: null, reason: `openrouter_http_${response.status}` };
         }
@@ -370,6 +377,26 @@ class OpenRouterProvider {
       } catch (err) {
         clearTimeout(timeoutId);
         if (options.signal) options.signal.removeEventListener('abort', onParentAbort);
+
+        if (err instanceof CircuitOpenError) {
+          this.recordError(err.message);
+          this.stats.fallbacksUsed += personas.length;
+          return { source: 'offline_fallback', resultsMap: null, reason: 'circuit_open' };
+        }
+
+        if (err.httpResponse && (err.httpResponse.status === 429 || err.httpResponse.status >= 500)) {
+          this.recordError(`OpenRouter returned HTTP ${err.httpResponse.status} on attempt ${attempt + 1}.`);
+          if (attempt < cfg.maxRetries) {
+            const retryAfter = Number.parseInt(err.httpResponse.headers?.get?.('retry-after') || '', 10);
+            const delayMs = Number.isFinite(retryAfter) && retryAfter > 0
+              ? Math.min(5000, retryAfter * 1000)
+              : Math.min(4000, 400 * (2 ** attempt));
+            await this.sleep(delayMs);
+            continue;
+          }
+          this.stats.fallbacksUsed += personas.length;
+          return { source: 'offline_fallback', resultsMap: null, reason: `openrouter_http_${err.httpResponse.status}` };
+        }
 
         if (options.signal?.aborted) {
           return { source: 'cancelled', resultsMap: null, reason: 'cancelled' };

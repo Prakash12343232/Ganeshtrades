@@ -125,12 +125,11 @@ describe('App routing and protected routes', () => {
     }
   });
 
-  it('shows the loading spinner (not a redirect) while auth is still loading', async () => {
+  it('shows the loading skeleton (not a redirect) while auth is still loading', async () => {
     authState.user = null;
     authState.loading = true;
     renderAt('/cart');
-    const spinner = document.querySelector('.animate-spin');
-    expect(spinner).not.toBeNull();
+    expect(screen.getByTestId('app-loading-skeleton')).toBeInTheDocument();
     expect(screen.queryByTestId('route:Login')).not.toBeInTheDocument();
     expect(screen.queryByTestId('route:Cart')).not.toBeInTheDocument();
   });

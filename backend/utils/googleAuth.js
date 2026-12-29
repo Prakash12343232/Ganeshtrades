@@ -1,4 +1,7 @@
 const { OAuth2Client } = require('google-auth-library');
+const logger = require('./logger');
+
+const GOOGLE_AUTH_TIMEOUT_MS = Math.max(2000, Number(process.env.GOOGLE_AUTH_TIMEOUT_MS) || 10000);
 
 let cachedClient = null;
 let cachedClientId = null;
@@ -54,17 +57,30 @@ async function verifyGoogleToken(idToken, customAudience) {
   const client = getOAuthClient(allowedAudiences[0]);
 
   let ticket;
+  let timeoutId;
   try {
-    ticket = await client.verifyIdToken({
-      idToken: idToken.trim(),
-      audience: allowedAudiences.length === 1 ? allowedAudiences[0] : allowedAudiences
+    const timeoutPromise = new Promise((_, reject) => {
+      timeoutId = setTimeout(() => {
+        const timeoutErr = new Error(`Google token verification timed out after ${GOOGLE_AUTH_TIMEOUT_MS}ms`);
+        timeoutErr.code = 'ETIMEDOUT';
+        reject(timeoutErr);
+      }, GOOGLE_AUTH_TIMEOUT_MS);
     });
+    ticket = await Promise.race([
+      client.verifyIdToken({
+        idToken: idToken.trim(),
+        audience: allowedAudiences.length === 1 ? allowedAudiences[0] : allowedAudiences
+      }),
+      timeoutPromise
+    ]);
   } catch (verifyError) {
-    console.error('Google token verification failed:', verifyError.message);
+    logger.warn('Google token verification failed', { error: verifyError });
     const err = new Error('Invalid or expired Google token. Please try again or use mobile & password sign-in.');
-    err.statusCode = 401;
+    err.statusCode = verifyError?.code === 'ETIMEDOUT' ? 504 : 401;
     err.exposed = true;
     throw err;
+  } finally {
+    if (timeoutId) clearTimeout(timeoutId);
   }
 
   const payload = ticket.getPayload();

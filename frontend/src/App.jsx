@@ -34,6 +34,7 @@ import Contact from './pages/legal/Contact';
 
 // Common
 import CookieConsent from './components/common/CookieConsent';
+import { AppShellSkeleton } from './components/common/Skeleton';
 
 const MyProductRequests = lazy(() => import('./pages/customer/MyProductRequests'));
 
@@ -69,25 +70,25 @@ const WorkerProfile = lazy(() => import('./pages/worker/WorkerProfile'));
 // Guards
 const PrivateRoute = ({ children }) => {
   const { user, loading } = useAuth();
-  if (loading) return <div className="flex items-center justify-center h-screen"><div className="animate-spin rounded-full h-12 w-12 border-t-2 border-primary-500"></div></div>;
+  if (loading) return <AppShellSkeleton />;
   return user ? children : <Navigate to="/login" />;
 };
 
 const AdminRoute = ({ children }) => {
   const { user, loading } = useAuth();
-  if (loading) return <div className="flex items-center justify-center h-screen"><div className="animate-spin rounded-full h-12 w-12 border-t-2 border-primary-500"></div></div>;
+  if (loading) return <AppShellSkeleton />;
   return user && (user.role === 'admin' || user.role === 'manager') ? children : <Navigate to="/" />;
 };
 
 const AdminOnlyRoute = ({ children }) => {
   const { user, loading } = useAuth();
-  if (loading) return <div className="flex items-center justify-center h-screen"><div className="animate-spin rounded-full h-12 w-12 border-t-2 border-primary-500"></div></div>;
+  if (loading) return <AppShellSkeleton />;
   return user?.role === 'admin' ? children : <Navigate to="/admin" />;
 };
 
 const WorkerRoute = ({ children }) => {
   const { user, loading } = useAuth();
-  if (loading) return <div className="flex items-center justify-center h-screen"><div className="animate-spin rounded-full h-12 w-12 border-t-2 border-primary-500"></div></div>;
+  if (loading) return <AppShellSkeleton />;
   return user?.role === 'staff' ? children : <Navigate to="/" />;
 };
 
@@ -101,7 +102,7 @@ const RouteSeoSync = () => {
 
 function App() {
   return (
-    <Suspense fallback={<div className="flex items-center justify-center h-screen"><div className="animate-spin rounded-full h-12 w-12 border-t-2 border-primary-500"></div></div>}>
+    <Suspense fallback={<AppShellSkeleton />}>
       <RouteSeoSync />
       <CookieConsent />
       <Routes>

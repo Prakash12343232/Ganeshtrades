@@ -1,0 +1,55 @@
+name: Post-Deploy Health Check & Auto Rollback
+
+on:
+  workflow_run:
+    workflows: ['Ganesh Trades CI']
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      api_url:
+        description: 'Backend API base URL to verify'
+        required: false
+        default: 'https://ganeshtrades1.onrender.com'
+      otp_url:
+        description: 'OTP server base URL to verify'
+        required: false
+        default: 'https://ganeshtrades-otp-server.onrender.com'
+
+jobs:
+  verify-and-rollback:
+    if: ${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success' }}
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Verify Backend Readiness (with Automated Rollback on Failure)
+        env:
+          RENDER_API_KEY: ${{ secrets.RENDER_API_KEY }}
+          RENDER_SERVICE_ID: ${{ secrets.RENDER_SERVICE_ID }}
+          ALERT_WEBHOOK_URL: ${{ secrets.ALERT_WEBHOOK_URL }}
+          HEALTH_CHECK_ATTEMPTS: '12'
+          HEALTH_CHECK_INTERVAL_MS: '10000'
+        run: >
+          node scripts/deploy-health-check.js
+          --url "${{ github.event.inputs.api_url || 'https://ganeshtrades1.onrender.com' }}"
+          --rollback-on-failure
+
+      - name: Verify OTP Server Readiness (with Automated Rollback on Failure)
+        env:
+          RENDER_API_KEY: ${{ secrets.RENDER_API_KEY }}
+          RENDER_SERVICE_ID: ${{ secrets.RENDER_OTP_SERVICE_ID }}
+          ALERT_WEBHOOK_URL: ${{ secrets.ALERT_WEBHOOK_URL }}
+          HEALTH_CHECK_ATTEMPTS: '12'
+          HEALTH_CHECK_INTERVAL_MS: '10000'
+        run: >
+          node scripts/deploy-health-check.js
+          --url "${{ github.event.inputs.otp_url || 'https://ganeshtrades-otp-server.onrender.com' }}"
+          --rollback-on-failure

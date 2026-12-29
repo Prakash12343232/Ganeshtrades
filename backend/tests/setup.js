@@ -4,6 +4,8 @@ process.env.NODE_ENV = 'test';
 const mongoose = require('mongoose');
 const { MongoMemoryServer, MongoMemoryReplSet } = require('mongodb-memory-server');
 const jwt = require('jsonwebtoken');
+const { clearAllCache, closeCache } = require('../utils/cache');
+const { resetAllCircuitBreakers } = require('../utils/circuitBreaker');
 
 jest.setTimeout(300000); // 300 seconds timeout for in-memory MongoDB download
 
@@ -23,6 +25,7 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
+  await closeCache();
   if (mongoose.connection && mongoose.connection.readyState === 1) {
     await mongoose.connection.dropDatabase();
     await mongoose.connection.close();
@@ -33,6 +36,8 @@ afterAll(async () => {
 });
 
 afterEach(async () => {
+  resetAllCircuitBreakers();
+  await clearAllCache();
   if (mongoose.connection && mongoose.connection.readyState === 1) {
     const collections = mongoose.connection.collections;
     for (const key in collections) {

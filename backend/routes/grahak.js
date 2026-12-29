@@ -4,6 +4,7 @@ const express = require('express');
 const rateLimit = require('express-rate-limit');
 const router = express.Router();
 const { protect, authorize } = require('../middleware/auth');
+const { createRateLimitStore } = require('../middleware/rateLimiters');
 const grahakController = require('../controllers/grahakController');
 
 // Stricter rate limit for simulation start requests
@@ -14,6 +15,7 @@ const startLimiter = process.env.NODE_ENV === 'test'
       max: 10,
       standardHeaders: true,
       legacyHeaders: false,
+      store: createRateLimitStore('gt:rl:grahak:'),
       message: { success: false, message: 'Too many GRAHAK simulation starts. Please wait before launching another run.' }
     });
 

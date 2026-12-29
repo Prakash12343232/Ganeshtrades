@@ -7,6 +7,7 @@ import { FiSearch, FiShoppingCart, FiFilter, FiStar, FiX, FiPlus } from 'react-i
 import ProductImage from '../../components/common/ProductImage';
 import LooseOrderControl from '../../components/common/LooseOrderControl';
 import ProductRequestModal from '../../components/customer/ProductRequestModal';
+import { ProductGridSkeleton } from '../../components/common/Skeleton';
 import { formatWeight, getDisplayRate, isWholesaleCustomer } from '../../utils/quantity';
 import { applySeo, SITE_URL } from '../../utils/seo';
 import toast from 'react-hot-toast';
@@ -136,11 +137,11 @@ export default function Products() {
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold text-slate-900 dark:text-white">All Products</h1>
-          <p className="text-sm text-slate-500 dark:text-slate-400">{pagination.total} products available</p>
+          <p className="text-sm text-slate-500 dark:text-slate-400 min-h-[1.25rem]">{pagination.total} products available</p>
         </div>
 
-        <div className="flex items-center gap-3 max-w-lg w-full">
-          <form onSubmit={handleSearchSubmit} className="relative flex-1">
+        <div className="flex flex-wrap sm:flex-nowrap items-center gap-2 sm:gap-3 max-w-xl w-full">
+          <form onSubmit={handleSearchSubmit} className="relative flex-1 min-w-[180px]">
             <FiSearch className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400" />
             <input
               ref={searchInputRef}
@@ -156,7 +157,7 @@ export default function Products() {
           {/* Toggle Filter Panel (Mobile/Desktop) */}
           <button
             onClick={() => setShowFilters(!showFilters)}
-            className={`flex items-center gap-2 px-4 py-2.5 rounded-xl border text-sm font-medium transition-all ${
+            className={`flex items-center gap-2 px-3.5 sm:px-4 py-2.5 rounded-xl border text-sm font-medium transition-all shrink-0 ${
               activeFilterCount > 0
                 ? 'bg-mint-500/10 border-mint-500/40 text-mint-600 dark:text-mint-400'
                 : 'bg-white dark:bg-navy-900 border-slate-200 dark:border-navy-700 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-navy-800 shadow-sm'
@@ -168,7 +169,7 @@ export default function Products() {
           <button
             type="button"
             onClick={() => setRequestModalOpen(true)}
-            className="flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-mint-500 hover:bg-mint-400 text-navy-950 font-bold text-sm shadow-sm transition-all whitespace-nowrap"
+            className="flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-mint-500 hover:bg-mint-400 text-navy-950 font-bold text-sm shadow-sm transition-all whitespace-nowrap shrink-0"
             title="Request a product not listed"
           >
             <FiPlus className="w-4 h-4" /> <span className="hidden sm:inline">Request Product</span>
@@ -291,24 +292,14 @@ export default function Products() {
 
       {/* Products Grid */}
       {loading ? (
-        <div className="mobile-product-grid grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4">
-          {[...Array(8)].map((_, i) => (
-            <div key={i} data-testid="product-skeleton" className="bg-white dark:bg-navy-900 rounded-2xl border border-slate-200 dark:border-navy-800 overflow-hidden animate-pulse shadow-sm">
-              <div className="h-44 bg-slate-100 dark:bg-navy-950"></div>
-              <div className="p-4 space-y-3">
-                <div className="h-4 bg-slate-200 dark:bg-navy-800 rounded w-3/4"></div>
-                <div className="h-4 bg-slate-200 dark:bg-navy-800 rounded w-1/2"></div>
-              </div>
-            </div>
-          ))}
-        </div>
+        <ProductGridSkeleton count={8} />
       ) : products.length === 0 ? (
         <div className="text-center py-16 bg-white dark:bg-navy-900 rounded-2xl border border-slate-200 dark:border-navy-800 shadow-sm px-4">
           <span className="text-5xl mb-4 block">🔍</span>
           <h3 className="text-lg font-bold text-slate-800 dark:text-slate-200">No products match your criteria</h3>
           <p className="text-slate-500 dark:text-slate-400 text-sm mt-1">Try adjusting your filters or search term</p>
           <div className="mt-5 flex flex-wrap items-center justify-center gap-3">
-            {activeFilterCount > 0 && (
+            {(activeFilterCount > 0 || search) && (
               <button onClick={clearAllFilters} className="px-4 py-2 bg-mint-500/10 border border-mint-500/30 text-mint-600 dark:text-mint-400 rounded-xl text-sm font-semibold hover:bg-mint-500/20 transition-all">
                 Clear All Filters
               </button>
@@ -358,20 +349,20 @@ export default function Products() {
                 <div className="p-4 flex-1 flex flex-col justify-between">
                   <div>
                     <Link to={`/products/${product._id}`}>
-                      <h3 className="font-semibold text-slate-900 dark:text-slate-100 text-sm line-clamp-1 group-hover:text-mint-600 dark:group-hover:text-mint-400 transition-colors">{product.name}</h3>
+                      <h3 className="font-semibold text-slate-900 dark:text-slate-100 text-sm line-clamp-1 min-h-[1.25rem] group-hover:text-mint-600 dark:group-hover:text-mint-400 transition-colors">{product.name}</h3>
                     </Link>
-                    <div className="flex items-center justify-between mt-1">
-                      <p className="text-xs text-slate-500 dark:text-slate-400 capitalize">{product.category?.replace(/_/g, ' ')}</p>
+                    <div className="flex items-center justify-between mt-1 min-h-[1.25rem]">
+                      <p className="text-xs text-slate-500 dark:text-slate-400 capitalize truncate">{product.category?.replace(/_/g, ' ')}</p>
                       {product.avgRating > 0 && (
-                        <span className="inline-flex items-center gap-1 text-xs font-semibold text-amber-500 dark:text-amber-400">
+                        <span className="inline-flex items-center gap-1 text-xs font-semibold text-amber-500 dark:text-amber-400 shrink-0">
                           <FiStar className="fill-amber-400 w-3 h-3" /> {product.avgRating}
                         </span>
                       )}
                     </div>
                   </div>
                   <div className="mt-3">
-                    <div className="flex items-center justify-between">
-                      <div>
+                    <div className="flex items-center justify-between gap-2 min-h-[2.25rem]">
+                      <div className="min-w-0">
                         <span className="text-lg font-bold text-mint-600 dark:text-mint-400">₹{rate}</span>
                         <span className="text-xs text-slate-500 dark:text-slate-400 ml-1">/{isLoose ? 'kg' : product.unit}</span>
                         {isWholesale && (
@@ -384,27 +375,30 @@ export default function Products() {
                         <button
                           onClick={() => addToCart(product, 1, { user })}
                           disabled={product.stock === 0}
-                          className="p-2 bg-mint-500 text-navy-950 font-bold rounded-lg hover:bg-mint-400 transition-all disabled:opacity-40 disabled:cursor-not-allowed"
+                          aria-label={`Add ${product.name} to cart`}
+                          className="p-2 min-w-[2.25rem] min-h-[2.25rem] flex items-center justify-center bg-mint-500 text-navy-950 font-bold rounded-lg hover:bg-mint-400 transition-all disabled:opacity-40 disabled:cursor-not-allowed shrink-0"
                         >
                           <FiShoppingCart className="w-4 h-4" />
                         </button>
                       )}
                     </div>
-                    {isLoose ? (
-                      <LooseOrderControl product={product} />
-                    ) : (
-                      <>
-                        {lowStock && product.stock > 0 && (
-                          <p className="text-xs text-amber-600 dark:text-amber-400 mt-2 font-medium">⚠️ Low stock ({product.stock} left)</p>
-                        )}
-                        {product.stock > product.minStock && (
-                          <p className="text-xs text-mint-600 dark:text-mint-400 mt-2 font-medium">✓ In Stock</p>
-                        )}
-                      </>
-                    )}
-                    {isLoose && outOfStock && (
-                      <p className="text-xs text-rose-500 mt-2 font-medium">Out of stock ({formatWeight(product.stockGrams || 0)} available)</p>
-                    )}
+                    <div className="min-h-[1.5rem]">
+                      {isLoose ? (
+                        <LooseOrderControl product={product} />
+                      ) : (
+                        <>
+                          {lowStock && product.stock > 0 && (
+                            <p className="text-xs text-amber-600 dark:text-amber-400 mt-2 font-medium">⚠️ Low stock ({product.stock} left)</p>
+                          )}
+                          {product.stock > product.minStock && (
+                            <p className="text-xs text-mint-600 dark:text-mint-400 mt-2 font-medium">✓ In Stock</p>
+                          )}
+                        </>
+                      )}
+                      {isLoose && outOfStock && (
+                        <p className="text-xs text-rose-500 mt-2 font-medium">Out of stock ({formatWeight(product.stockGrams || 0)} available)</p>
+                      )}
+                    </div>
                   </div>
                 </div>
               </div>

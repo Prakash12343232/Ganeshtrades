@@ -4,6 +4,8 @@ import { getMyProductRequests } from '../../services/api';
 import ProductRequestModal from '../../components/customer/ProductRequestModal';
 import toast from 'react-hot-toast';
 import { FiPlus, FiClock, FiCheckCircle, FiXCircle, FiPackage, FiSearch } from 'react-icons/fi';
+import { CardListSkeleton } from '../../components/common/Skeleton';
+import EmptyState from '../../components/common/EmptyState';
 
 const STATUS_META = {
   pending: { label: 'Pending Review', badge: 'bg-amber-500/15 text-amber-300 border-amber-500/30', icon: <FiClock className="w-3.5 h-3.5" /> },
@@ -17,14 +19,17 @@ export default function MyProductRequests() {
   const [loading, setLoading] = useState(true);
   const [statusFilter, setStatusFilter] = useState('');
   const [modalOpen, setModalOpen] = useState(false);
+  const [pagination, setPagination] = useState({ total: 0, page: 1, pages: 1 });
 
-  const fetchRequests = useCallback(async () => {
+  const fetchRequests = useCallback(async (nextPage = 1) => {
     setLoading(true);
     try {
-      const params = { limit: 50 };
+      const params = { page: nextPage, limit: 20 };
       if (statusFilter) params.status = statusFilter;
       const { data } = await getMyProductRequests(params);
-      setRequests(data.data || []);
+      const rows = data.data || [];
+      setRequests(rows);
+      setPagination(data.pagination || { total: rows.length, page: nextPage, pages: 1 });
     } catch {
       toast.error('Failed to load your product requests');
     } finally {
@@ -33,7 +38,7 @@ export default function MyProductRequests() {
   }, [statusFilter]);
 
   useEffect(() => {
-    fetchRequests();
+    fetchRequests(1);
   }, [fetchRequests]);
 
   return (
@@ -76,20 +81,21 @@ export default function MyProductRequests() {
       </div>
 
       {loading ? (
-        <div className="text-center py-12 text-slate-400">Loading your product requests...</div>
+        <CardListSkeleton count={3} />
       ) : requests.length === 0 ? (
-        <div className="bg-white dark:bg-navy-900 border border-slate-200 dark:border-navy-800 rounded-2xl p-10 text-center space-y-3">
-          <FiSearch className="w-10 h-10 text-slate-400 mx-auto" />
-          <h3 className="text-base font-bold text-slate-900 dark:text-white">No product requests yet</h3>
-          <p className="text-xs text-slate-500 dark:text-slate-400">Need an item we don&apos;t carry yet? Click &quot;Request Product&quot; to ask us to arrange it.</p>
-          <button
-            type="button"
-            onClick={() => setModalOpen(true)}
-            className="inline-flex items-center gap-2 px-4 py-2 bg-mint-500 text-navy-950 font-bold rounded-xl text-sm"
-          >
-            <FiPlus /> Request a Product
-          </button>
-        </div>
+        <EmptyState
+          icon={<FiSearch className="w-6 h-6" />}
+          title="No product requests yet"
+          description={
+            statusFilter
+              ? 'No requests match the selected status filter.'
+              : 'Need an item we do not carry yet? Request a product and we will notify you with availability.'
+          }
+          action={{ label: 'Request a Product', onClick: () => setModalOpen(true), icon: <FiPlus /> }}
+          secondaryAction={
+            statusFilter ? { label: 'Show All Requests', onClick: () => setStatusFilter('') } : undefined
+          }
+        />
       ) : (
         <div className="space-y-3">
           {requests.map((req) => {
@@ -164,10 +170,28 @@ export default function MyProductRequests() {
         </div>
       )}
 
+      {pagination.pages > 1 && (
+        <div className="flex items-center justify-end gap-1 pt-2">
+          <span className="text-xs text-slate-400 mr-2">Page {pagination.page} of {pagination.pages}</span>
+          <button type="button" onClick={() => fetchRequests(Math.max(1, pagination.page - 1))} disabled={pagination.page <= 1}
+            className="w-8 h-8 rounded-lg text-sm font-medium bg-white dark:bg-navy-900 border border-slate-200 dark:border-navy-800 text-slate-600 dark:text-slate-300 hover:border-mint-500/40 disabled:opacity-40"
+            aria-label="Previous page">‹</button>
+          {Array.from({ length: pagination.pages }, (_, i) => (
+            <button key={i + 1} type="button" onClick={() => fetchRequests(i + 1)}
+              className={`w-8 h-8 rounded-lg text-sm font-medium transition-all ${pagination.page === i + 1 ? 'bg-mint-500 text-navy-950 font-bold' : 'bg-white dark:bg-navy-900 border border-slate-200 dark:border-navy-800 text-slate-600 dark:text-slate-300 hover:border-mint-500/40'}`}>
+              {i + 1}
+            </button>
+          ))}
+          <button type="button" onClick={() => fetchRequests(Math.min(pagination.pages, pagination.page + 1))} disabled={pagination.page >= pagination.pages}
+            className="w-8 h-8 rounded-lg text-sm font-medium bg-white dark:bg-navy-900 border border-slate-200 dark:border-navy-800 text-slate-600 dark:text-slate-300 hover:border-mint-500/40 disabled:opacity-40"
+            aria-label="Next page">›</button>
+        </div>
+      )}
+
       <ProductRequestModal
         isOpen={modalOpen}
         onClose={() => setModalOpen(false)}
-        onSuccess={() => fetchRequests()}
+        onSuccess={() => fetchRequests(1)}
       />
     </div>
   );

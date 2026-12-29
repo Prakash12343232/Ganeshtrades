@@ -241,7 +241,7 @@ export default function BulkImageManager() {
                       <td className="py-3 px-4 text-right">
                         {pending ? (
                           <div className="inline-flex items-center gap-2 bg-navy-950 border border-mint-500/40 p-1.5 rounded-xl">
-                            <img src={pending.previewUrl} alt="Pending" className="w-12 h-12 object-cover rounded-lg" />
+                            <img src={pending.previewUrl} alt="Pending" loading="lazy" className="w-12 h-12 object-cover rounded-lg" />
                             <div className="text-left">
                               <span className="text-[11px] font-bold text-mint-300 block truncate max-w-[120px]">
                                 Ready to upload

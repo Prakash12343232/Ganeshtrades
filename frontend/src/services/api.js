@@ -3,7 +3,11 @@ import axios from 'axios';
 const rawBaseURL = import.meta.env.VITE_API_URL || '/api';
 const baseURL = rawBaseURL.endsWith('/') ? rawBaseURL.slice(0, -1) : rawBaseURL;
 
-const API = axios.create({ baseURL, withCredentials: true });
+const API = axios.create({
+  baseURL,
+  withCredentials: true,
+  timeout: Number(import.meta.env.VITE_API_TIMEOUT_MS) || 15000
+});
 
 const SESSION_HINT_KEY = 'gt_has_session';
 
@@ -28,9 +32,69 @@ const getStoredToken = () => {
   return token;
 };
 
+const IDEMPOTENT_POST_PATHS = new Set([
+  '/orders',
+  '/payments',
+  '/payments/settlement',
+  '/payments/create-order',
+  '/payments/verify'
+]);
+const recentIdempotencyKeys = new Map();
+const IDEMPOTENCY_KEY_WINDOW_MS = 15000;
+
+export const createIdempotencyKey = () => {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  return `gt_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 12)}`;
+};
+
+export const withIdempotencyKey = (key = createIdempotencyKey()) => ({
+  headers: { 'Idempotency-Key': key }
+});
+
+function getOrCreateAutoIdempotencyKey(url, data) {
+  const normalizedPath = String(url || '').split('?')[0];
+  if (!IDEMPOTENT_POST_PATHS.has(normalizedPath)) return null;
+
+  let fingerprintPayload = '';
+  try {
+    fingerprintPayload = typeof data === 'string' ? data : JSON.stringify(data || {});
+  } catch {
+    fingerprintPayload = '';
+  }
+  const cacheKey = `${normalizedPath}:${fingerprintPayload}`;
+  const now = Date.now();
+  const existing = recentIdempotencyKeys.get(cacheKey);
+  if (existing && (now - existing.createdAt) < IDEMPOTENCY_KEY_WINDOW_MS) {
+    return existing.key;
+  }
+  const key = createIdempotencyKey();
+  recentIdempotencyKeys.set(cacheKey, { key, createdAt: now });
+  if (recentIdempotencyKeys.size > 50) {
+    for (const [k, entry] of recentIdempotencyKeys.entries()) {
+      if (now - entry.createdAt >= IDEMPOTENCY_KEY_WINDOW_MS) {
+        recentIdempotencyKeys.delete(k);
+      }
+    }
+  }
+  return key;
+}
+
 API.interceptors.request.use((config) => {
   const token = getStoredToken();
   if (token) config.headers.Authorization = `Bearer ${token}`;
+
+  if (String(config.method || 'get').toLowerCase() === 'post') {
+    config.headers = config.headers || {};
+    if (!config.headers['Idempotency-Key'] && !config.headers['X-Idempotency-Key']) {
+      const autoKey = getOrCreateAutoIdempotencyKey(config.url, config.data);
+      if (autoKey) {
+        config.headers['Idempotency-Key'] = autoKey;
+      }
+    }
+  }
+
   return config;
 });
 
@@ -118,7 +182,7 @@ export const createProduct = (data) => API.post('/products', data);
 export const updateProduct = (id, data) => API.put(`/products/${id}`, data);
 export const updateStock = (id, data) => API.put(`/products/${id}/stock`, data);
 export const deleteProduct = (id) => API.delete(`/products/${id}`);
-export const getLowStock = () => API.get('/products/low-stock');
+export const getLowStock = (params) => API.get('/products/low-stock', ...(params ? [{ params }] : []));
 export const getFeaturedProducts = () => API.get('/products/featured');
 export const uploadProductImages = (id, formData, onUploadProgress) => API.post(`/products/${id}/images`, formData, {
   headers: { 'Content-Type': 'multipart/form-data' },
@@ -132,7 +196,7 @@ export const bulkUploadProductImages = (formData, onUploadProgress) => API.post(
 });
 
 // Orders
-export const createOrder = (data) => API.post('/orders', data);
+export const createOrder = (data, config) => API.post('/orders', data, config);
 export const getOrders = (params) => API.get('/orders', { params });
 export const getOrder = (id) => API.get(`/orders/${id}`);
 export const updateOrderStatus = (id, data) => API.put(`/orders/${id}/status`, data);
@@ -143,12 +207,12 @@ export const getTimeSlots = () => API.get('/orders/time-slots');
 export const getUpcomingScheduled = () => API.get('/orders/scheduled/upcoming');
 
 // Payments & Khata
-export const createPayment = (data) => API.post('/payments', data);
+export const createPayment = (data, config) => API.post('/payments', data, config);
 export const getPayments = (params) => API.get('/payments', { params });
-export const getPendingPayments = () => API.get('/payments/pending');
-export const createSettlement = (data) => API.post('/payments/settlement', data);
-export const createPaymentOrder = (data) => API.post('/payments/create-order', data);
-export const verifyPayment = (data) => API.post('/payments/verify', data);
+export const getPendingPayments = (params) => API.get('/payments/pending', ...(params ? [{ params }] : []));
+export const createSettlement = (data, config) => API.post('/payments/settlement', data, config);
+export const createPaymentOrder = (data, config) => API.post('/payments/create-order', data, config);
+export const verifyPayment = (data, config) => API.post('/payments/verify', data, config);
 
 // Reviews
 export const createReview = (data) => API.post('/reviews', data);
@@ -170,13 +234,14 @@ export const clearReadNotifications = () => API.delete('/notifications/clear-rea
 // Dashboard
 export const getDashboardStats = () => API.get('/dashboard/stats');
 export const getChartData = () => API.get('/dashboard/chart-data');
-export const getAutoReorder = () => API.get('/dashboard/auto-reorder');
+export const getAutoReorder = (params) => API.get('/dashboard/auto-reorder', ...(params ? [{ params }] : []));
 
 // Backups
-export const getBackups = () => API.get('/backups');
-export const triggerBackup = () => API.post('/backups/trigger');
-export const restoreBackup = (filename) => API.post(`/backups/restore/${filename}`);
-export const downloadBackup = (filename) => API.get(`/backups/download/${filename}`, { responseType: 'blob' });
+export const getBackups = (params) => API.get('/backups', ...(params ? [{ params }] : []));
+export const triggerBackup = () => API.post('/backups/trigger', undefined, { timeout: 60000 });
+export const verifyBackup = (filename) => API.post(`/backups/verify/${filename}`, undefined, { timeout: 60000 });
+export const restoreBackup = (filename) => API.post(`/backups/restore/${filename}`, undefined, { timeout: 60000 });
+export const downloadBackup = (filename) => API.get(`/backups/download/${filename}`, { responseType: 'blob', timeout: 60000 });
 
 // Settings
 export const getSettings = () => API.get('/settings');
@@ -203,9 +268,9 @@ export const getAuditLogs = (params) => API.get('/audit', { params });
 
 // Suppliers
 export const createSupplier = (data) => API.post('/suppliers', data);
-export const getSuppliers = () => API.get('/suppliers');
+export const getSuppliers = (params) => API.get('/suppliers', ...(params ? [{ params }] : []));
 export const createPurchaseOrder = (data) => API.post('/suppliers/po', data);
-export const getPurchaseOrders = () => API.get('/suppliers/po');
+export const getPurchaseOrders = (params) => API.get('/suppliers/po', ...(params ? [{ params }] : []));
 export const receivePurchaseOrder = (id) => API.put(`/suppliers/po/${id}/receive`);
 export const createSupplierPayment = (data) => API.post('/suppliers/payment', data);
 
@@ -279,7 +344,8 @@ export const fulfillProductRequest = (id) => API.put(`/product-requests/${id}/fu
 // ── Phase 2: AI Supplier Bill Scanner ──
 export const scanSupplierBill = (formData) =>
   API.post('/supplier-bills/scan', formData, {
-    headers: { 'Content-Type': 'multipart/form-data' }
+    headers: { 'Content-Type': 'multipart/form-data' },
+    timeout: 45000
   });
 export const getSupplierBills = (params) => API.get('/supplier-bills', { params });
 export const getSupplierBill = (id) => API.get(`/supplier-bills/${id}`);
@@ -302,5 +368,12 @@ export const exportGrahakReport = (id, format = 'json') =>
     params: { format, download: 'true' },
     responseType: format === 'html' ? 'text' : 'json'
   });
+
+// Background Jobs & Observability Metrics (admin/manager)
+export const getJobs = (params) => API.get('/jobs', { params });
+export const getJob = (id) => API.get(`/jobs/${id}`);
+export const enqueueJob = (data) => API.post('/jobs', data);
+export const retryJob = (id, params) => API.post(`/jobs/${id}/retry`, null, { params });
+export const getLatencyMetrics = () => API.get('/metrics/latency');
 
 export default API;

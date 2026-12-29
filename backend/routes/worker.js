@@ -19,8 +19,9 @@ const Notification = require('../models/Notification');
 const CreditTransaction = require('../models/CreditTransaction');
 const { protect, authorize } = require('../middleware/auth');
 const { createAuditLog } = require('../utils/auditLogger');
-const { parsePositiveNumber, parsePagination } = require('../utils/security');
+const { parsePositiveNumber, parsePagination, parseObjectId, parseEnum } = require('../utils/security');
 const { clientErrorMessage } = require('../utils/errors');
+const { invalidateCache } = require('../utils/cache');
 const { withTransaction } = require('../utils/transaction');
 const {
   EPSILON,
@@ -108,7 +109,7 @@ router.get('/deliveries', async (req, res) => {
 
     // SECURITY: always filter by assignedWorker === current user
     const query = { assignedWorker: req.user._id };
-    if (status) query.status = status;
+    if (status) query.status = parseEnum(status, ['assigned', 'picked_up', 'on_the_way', 'delivered', 'failed'], 'status');
 
     const total = await Delivery.countDocuments(query);
     const deliveries = await Delivery.find(query)
@@ -128,7 +129,7 @@ router.get('/deliveries', async (req, res) => {
     });
   } catch (error) {
     console.error('❌ worker/deliveries error:', error);
-    res.status(500).json({ success: false, message: clientErrorMessage(error) });
+    res.status(error.status || 500).json({ success: false, message: clientErrorMessage(error) });
   }
 });
 
@@ -137,7 +138,8 @@ router.get('/deliveries', async (req, res) => {
 // ─────────────────────────────────────────────────────────────────────────────
 router.get('/deliveries/:id', async (req, res) => {
   try {
-    const delivery = await Delivery.findById(req.params.id)
+    const deliveryId = parseObjectId(req.params.id, 'deliveryId');
+    const delivery = await Delivery.findById(deliveryId)
       .populate({
         path: 'order',
         select: 'orderNumber finalAmount paymentMethod paymentStatus deliveryAddress deliveryType scheduledDelivery notes',
@@ -159,9 +161,10 @@ router.get('/deliveries/:id', async (req, res) => {
 // ─────────────────────────────────────────────────────────────────────────────
 router.put('/deliveries/:id/status', async (req, res) => {
   try {
+    const deliveryId = parseObjectId(req.params.id, 'deliveryId');
     const { status, note, location, failureReason, proofUrl } = req.body;
 
-    const delivery = await Delivery.findById(req.params.id);
+    const delivery = await Delivery.findById(deliveryId);
     if (!delivery) return res.status(404).json({ success: false, message: 'Delivery not found' });
 
     // Ownership check
@@ -234,6 +237,7 @@ router.put('/deliveries/:id/status', async (req, res) => {
       failed:     'worker_fail'
     };
     const auditAction = auditActionMap[status] || 'delivery_update';
+    await invalidateCache('dashboard');
     await createAuditLog(req.user._id, auditAction, 'delivery', delivery._id, { status, failureReason }, req);
 
     res.json({ success: true, data: delivery });
@@ -256,9 +260,10 @@ router.put('/deliveries/:id/status', async (req, res) => {
 // ─────────────────────────────────────────────────────────────────────────────
 router.post('/deliveries/:id/payment', async (req, res) => {
   try {
+    const deliveryId = parseObjectId(req.params.id, 'deliveryId');
     const { amount: rawAmount, paymentMethod, idempotencyKey, notes } = req.body;
 
-    const delivery = await Delivery.findById(req.params.id).populate('order');
+    const delivery = await Delivery.findById(deliveryId).populate('order');
     if (!delivery) return res.status(404).json({ success: false, message: 'Delivery not found' });
 
     // Ownership check
@@ -362,6 +367,7 @@ router.post('/deliveries/:id/payment', async (req, res) => {
 
     const payment = outcome.created;
 
+    await invalidateCache('dashboard');
     await createAuditLog(req.user._id, 'worker_payment_collect', 'payment', payment._id, {
       orderId: order._id,
       amount,

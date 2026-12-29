@@ -6,17 +6,21 @@ const User = require('../models/User');
 const Settlement = require('../models/Settlement');
 const CreditTransaction = require('../models/CreditTransaction');
 const { protect, authorize } = require('../middleware/auth');
+const { checkoutLimiter } = require('../middleware/rateLimiters');
+const { idempotencyMiddleware } = require('../middleware/idempotency');
 const { createAuditLog } = require('../utils/auditLogger');
-const { parsePositiveNumber, parsePagination } = require('../utils/security');
+const { parsePositiveNumber, parsePagination, escapeRegex, parseObjectId, parseEnum } = require('../utils/security');
 const { clientErrorMessage } = require('../utils/errors');
 const { withTransaction } = require('../utils/transaction');
+const { invalidateCache } = require('../utils/cache');
 const {
   EPSILON,
   round2,
   getOrderPaidTotal,
   getOrderSettledTotal,
   allocateToOrders,
-  recomputeOrderPaymentStatus
+  recomputeOrderPaymentStatus,
+  recomputeOrdersPaymentStatus
 } = require('../services/ledgerService');
 
 const sessionOptions = (session) => (session ? { session } : {});
@@ -29,9 +33,12 @@ function httpError(status, message) {
 }
 
 // POST /api/payments - Record payment
-router.post('/', protect, authorize('admin', 'manager'), async (req, res) => {
+router.post('/', protect, authorize('admin', 'manager'), idempotencyMiddleware('POST:/api/payments'), async (req, res) => {
   try {
-    const { userId, orderId, paymentMethod, notes } = req.body;
+    const userId = parseObjectId(req.body.userId, 'userId');
+    const orderId = parseObjectId(req.body.orderId, 'orderId');
+    const paymentMethod = parseEnum(req.body.paymentMethod, ['cash', 'upi', 'card', 'credit', 'bank_transfer'], 'paymentMethod');
+    const notes = typeof req.body.notes === 'string' ? req.body.notes.slice(0, 500) : undefined;
     const amount = parsePositiveNumber(req.body.amount, 'amount');
 
     const payment = await withTransaction(async (session) => {
@@ -99,6 +106,7 @@ router.post('/', protect, authorize('admin', 'manager'), async (req, res) => {
       return created;
     });
 
+    await invalidateCache('dashboard');
     await createAuditLog(req.user._id, 'payment_create', 'payment', payment._id, { amount, orderId }, req);
     res.status(201).json({ success: true, message: 'Payment recorded', data: payment });
   } catch (error) {
@@ -113,23 +121,60 @@ router.get('/', protect, async (req, res) => {
     const { page = 1, limit = 20, userId } = req.query;
     const paging = parsePagination(page, limit);
     const query = {};
-    if (req.user.role === 'customer') query.user = req.user._id;
-    else if (userId) query.user = userId;
+    if (!['admin', 'manager'].includes(req.user.role)) {
+      if (userId) {
+        const requestedUserId = parseObjectId(userId, 'userId');
+        if (requestedUserId !== req.user._id.toString()) {
+          return res.status(403).json({ success: false, message: 'Not authorized to view other users\' payments' });
+        }
+      }
+      query.user = req.user._id;
+    } else if (userId) {
+      query.user = parseObjectId(userId, 'userId');
+    }
 
     const total = await Payment.countDocuments(query);
     const payments = await Payment.find(query).populate('user', 'name mobile').populate('order', 'orderNumber totalAmount').sort('-createdAt').skip(paging.skip).limit(paging.limit);
     res.json({ success: true, data: payments, pagination: { total, page: paging.page, pages: Math.ceil(total / paging.limit) } });
   } catch (error) {
     console.error('❌ payments error:', error);
-    res.status(500).json({ success: false, message: clientErrorMessage(error) });
+    res.status(error.status || 500).json({ success: false, message: clientErrorMessage(error) });
   }
 });
 
 // GET /api/payments/pending
 router.get('/pending', protect, authorize('admin', 'manager'), async (req, res) => {
   try {
-    const users = await User.find({ pendingAmount: { $gt: 0 } }).select('name mobile customerType pendingAmount').sort('-pendingAmount');
-    res.json({ success: true, data: users });
+    const { page = 1, limit = 20, search = '' } = req.query;
+    const paging = parsePagination(page, limit, 100);
+    const query = { pendingAmount: { $gt: 0 } };
+    if (search) {
+      const safe = escapeRegex(search);
+      query.$or = [
+        { name: { $regex: safe, $options: 'i' } },
+        { mobile: { $regex: safe, $options: 'i' } }
+      ];
+    }
+
+    const [total, users] = await Promise.all([
+      User.countDocuments(query),
+      User.find(query)
+        .select('name mobile customerType pendingAmount')
+        .sort('-pendingAmount')
+        .skip(paging.skip)
+        .limit(paging.limit)
+        .lean()
+    ]);
+
+    res.json({
+      success: true,
+      data: users,
+      pagination: {
+        total,
+        page: paging.page,
+        pages: Math.max(1, Math.ceil(total / paging.limit))
+      }
+    });
   } catch (error) {
     console.error('❌ payments error:', error);
     res.status(500).json({ success: false, message: clientErrorMessage(error) });
@@ -137,9 +182,10 @@ router.get('/pending', protect, authorize('admin', 'manager'), async (req, res) 
 });
 
 // POST /api/payments/settlement - Khata Settlement
-router.post('/settlement', protect, authorize('admin', 'manager'), async (req, res) => {
+router.post('/settlement', protect, authorize('admin', 'manager'), idempotencyMiddleware('POST:/api/payments/settlement'), async (req, res) => {
   try {
-    const { userId, paymentMethod, referenceNumber, notes } = req.body;
+    const userId = parseObjectId(req.body.userId, 'userId');
+    const { paymentMethod, referenceNumber, notes } = req.body;
     const amount = parsePositiveNumber(req.body.amount, 'amount');
 
     const settlement = await withTransaction(async (session) => {
@@ -208,11 +254,8 @@ router.post('/settlement', protect, authorize('admin', 'manager'), async (req, r
       user.pendingAmount = round2(pendingBefore - pendingPortion);
       await user.save(session ? { session } : undefined);
 
-      for (const allocation of allocations) {
-        const orderQuery = Order.findById(allocation.order);
-        if (session) orderQuery.session(session);
-        const order = await orderQuery;
-        if (order) await recomputeOrderPaymentStatus(order, session);
+      if (allocations.length > 0) {
+        await recomputeOrdersPaymentStatus(allocations.map((a) => a.order), session);
       }
 
       await CreditTransaction.create([{
@@ -226,6 +269,7 @@ router.post('/settlement', protect, authorize('admin', 'manager'), async (req, r
       return created;
     });
 
+    await invalidateCache('dashboard');
     await createAuditLog(req.user._id, 'settlement_create', 'settlement', settlement._id, { amount }, req);
     res.status(201).json({ success: true, message: 'Settlement recorded', data: settlement });
   } catch (error) {
@@ -236,13 +280,10 @@ router.post('/settlement', protect, authorize('admin', 'manager'), async (req, r
 
 // ─── Online Payment Gateway (Simulated) ─────────────────────
 // POST /api/payments/create-order - Customer initiates online payment
-router.post('/create-order', protect, async (req, res) => {
+router.post('/create-order', protect, checkoutLimiter, idempotencyMiddleware('POST:/api/payments/create-order'), async (req, res) => {
   try {
-    const { orderId, paymentMode } = req.body;
-    const validModes = ['upi', 'debit_card', 'credit_card', 'net_banking'];
-    if (!validModes.includes(paymentMode)) {
-      return res.status(400).json({ success: false, message: `Invalid payment mode. Use: ${validModes.join(', ')}` });
-    }
+    const orderId = parseObjectId(req.body.orderId, 'orderId');
+    const paymentMode = parseEnum(req.body.paymentMode, ['upi', 'debit_card', 'credit_card', 'net_banking'], 'paymentMode');
 
     const order = await Order.findById(orderId);
     if (!order) return res.status(404).json({ success: false, message: 'Order not found' });
@@ -308,11 +349,14 @@ router.post('/create-order', protect, async (req, res) => {
 });
 
 // POST /api/payments/verify - Verify online payment
-router.post('/verify', protect, async (req, res) => {
+router.post('/verify', protect, checkoutLimiter, idempotencyMiddleware('POST:/api/payments/verify'), async (req, res) => {
   try {
     const { gatewayOrderId, gatewayPaymentId, gatewaySignature } = req.body;
 
-    if (!gatewayOrderId || !gatewayPaymentId) {
+    if (
+      typeof gatewayOrderId !== 'string' || !gatewayOrderId.trim() ||
+      typeof gatewayPaymentId !== 'string' || !gatewayPaymentId.trim()
+    ) {
       return res.status(400).json({ success: false, message: 'Missing payment verification data' });
     }
 
@@ -410,6 +454,7 @@ router.post('/verify', protect, async (req, res) => {
       priority: 'high'
     });
 
+    await invalidateCache('dashboard');
     res.json({ success: true, message: 'Payment verified successfully', data: result.payment });
   } catch (error) {
     console.error('❌ payments error:', error);

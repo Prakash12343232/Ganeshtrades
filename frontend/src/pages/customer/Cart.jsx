@@ -7,6 +7,7 @@ import { useState, useEffect, useMemo, useCallback } from 'react';
 import { FiTrash2, FiMinus, FiPlus, FiAlertTriangle, FiCheckCircle, FiClock, FiCalendar, FiZap, FiCreditCard, FiSmartphone, FiGlobe, FiLock } from 'react-icons/fi';
 import ProductImage from '../../components/common/ProductImage';
 import PaymentGatewayModal from '../../components/common/PaymentGatewayModal';
+import EmptyState from '../../components/common/EmptyState';
 import { SLOT_ICON_MAP, getAvailableSlots } from '../../utils/timeSlots';
 import { useTimeSlots } from '../../utils/useTimeSlots';
 import { calculateLoosePrice, formatWeight } from '../../utils/quantity';
@@ -181,11 +182,14 @@ export default function Cart() {
   // stay visible even though the cart has already been cleared.
   if (items.length === 0 && !showPaymentModal) {
     return (
-      <div className="text-center py-20 animate-fadeIn">
-        <span className="text-6xl mb-4 block">🛒</span>
-        <h2 className="text-2xl font-bold text-slate-900 dark:text-white mb-2">Your cart is empty</h2>
-        <p className="text-slate-600 dark:text-slate-400 mb-6">Add some products to get started</p>
-        <button onClick={() => navigate('/products')} className="px-6 py-3 bg-mint-500 text-white rounded-xl font-bold hover:bg-mint-600 dark:hover:bg-mint-400 transition-all shadow-lg shadow-mint-500/20 cursor-pointer">Browse Products</button>
+      <div className="py-8">
+        <EmptyState
+          icon="🛒"
+          title="Your cart is empty"
+          description="Add fresh wholesale or retail grocery items to your cart to get started."
+          action={{ label: 'Browse Products', onClick: () => navigate('/products') }}
+          secondaryAction={{ label: 'My Orders', to: '/orders' }}
+        />
       </div>
     );
   }

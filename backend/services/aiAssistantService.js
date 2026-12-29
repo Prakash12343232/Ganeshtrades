@@ -2,6 +2,12 @@ const Order = require('../models/Order');
 const Product = require('../models/Product');
 const User = require('../models/User');
 const Delivery = require('../models/Delivery');
+const { getCircuitBreaker } = require('../utils/circuitBreaker');
+
+const geminiAiBreaker = getCircuitBreaker('gemini_ai_assistant', {
+  failureThreshold: 4,
+  resetTimeoutMs: 30000
+});
 
 /**
  * Gathers a secure, real-time aggregated snapshot of the business.
@@ -280,39 +286,45 @@ Guidelines:
 3. If specific items are mentioned (like low stock or top products), name them and their quantities.
 4. Keep the tone helpful, professional, and practical for store management.`;
 
-      const response = await fetch(
-        'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent',
-        {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'x-goog-api-key': apiKey
-          },
-          body: JSON.stringify({
-            contents: [{ parts: [{ text: prompt }] }],
-            generationConfig: {
-              temperature: 0.2,
-              maxOutputTokens: 800
-            }
-          }),
-          signal: AbortSignal.timeout(10000)
-        }
-      );
+      const data = await geminiAiBreaker.execute(async () => {
+        const response = await fetch(
+          'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent',
+          {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'x-goog-api-key': apiKey
+            },
+            body: JSON.stringify({
+              contents: [{ parts: [{ text: prompt }] }],
+              generationConfig: {
+                temperature: 0.2,
+                maxOutputTokens: 800
+              }
+            }),
+            signal: AbortSignal.timeout(10000)
+          }
+        );
 
-      if (response.ok) {
-        const data = await response.json();
-        const candidate = data.candidates?.[0]?.content?.parts?.[0]?.text;
-        if (candidate) {
-          return {
-            success: true,
-            answer: candidate,
-            snapshot,
-            aiPowered: true
-          };
+        if (!response.ok) {
+          const err = new Error(`Gemini AI returned HTTP ${response.status}`);
+          err.status = response.status;
+          throw err;
         }
+        return response.json();
+      });
+
+      const candidate = data?.candidates?.[0]?.content?.parts?.[0]?.text;
+      if (candidate) {
+        return {
+          success: true,
+          answer: candidate,
+          snapshot,
+          aiPowered: true
+        };
       }
     } catch (err) {
-      console.warn('⚠️ Gemini AI call failed or timed out. Using deterministic business intelligence fallback:', err.message);
+      console.warn('⚠️ Gemini AI call failed or circuit open. Using deterministic business intelligence fallback:', err.message);
     }
   }
 

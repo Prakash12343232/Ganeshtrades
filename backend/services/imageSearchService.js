@@ -1,4 +1,10 @@
 const axios = require('axios');
+const { getCircuitBreaker, CircuitOpenError } = require('../utils/circuitBreaker');
+
+const cseBreaker = getCircuitBreaker('google_cse_image_search', {
+  failureThreshold: 5,
+  resetTimeoutMs: 30000
+});
 
 function isImageSearchConfigured() {
   return Boolean(
@@ -32,7 +38,7 @@ function isReliableImageUrl(url = '') {
 
 /**
  * Search Google Custom Search Image API for a product photo.
- * Never returns placeholder/fake URLs when unconfigured or unreliable.
+ * Protected by a circuit breaker; never returns placeholder/fake URLs when unconfigured or unreliable.
  */
 async function searchProductImage({ name, brand = '', packSize = '' }) {
   const apiKey = (process.env.GOOGLE_CSE_API_KEY || '').trim();
@@ -68,18 +74,20 @@ async function searchProductImage({ name, brand = '', packSize = '' }) {
   }
 
   try {
-    const { data } = await axios.get('https://www.googleapis.com/customsearch/v1', {
-      params: {
-        key: apiKey,
-        cx,
-        q: query,
-        searchType: 'image',
-        num: 5,
-        safe: 'active',
-        imgType: 'photo'
-      },
-      timeout: 8000
-    });
+    const { data } = await cseBreaker.execute(() =>
+      axios.get('https://www.googleapis.com/customsearch/v1', {
+        params: {
+          key: apiKey,
+          cx,
+          q: query,
+          searchType: 'image',
+          num: 5,
+          safe: 'active',
+          imgType: 'photo'
+        },
+        timeout: 8000
+      })
+    );
 
     const items = Array.isArray(data?.items) ? data.items : [];
     const reliable = items.find((item) => isReliableImageUrl(item?.link));
@@ -106,13 +114,15 @@ async function searchProductImage({ name, brand = '', packSize = '' }) {
       message: `Image found via Google Search (${reliable.displayLink || 'web'})`
     };
   } catch (err) {
+    const circuitOpen = err instanceof CircuitOpenError;
     return {
-      searched: true,
+      searched: !circuitOpen,
       found: false,
       imageUrl: '',
       source: 'google_cse',
       confidence: 'none',
       manualImageRequired: true,
+      circuitOpen,
       message: `Image search failed (${err?.response?.data?.error?.message || err.message}). Manual image upload required.`
     };
   }

@@ -1,3 +1,4 @@
+const mongoose = require('mongoose');
 const Order = require('../models/Order');
 const Product = require('../models/Product');
 const User = require('../models/User');
@@ -9,9 +10,10 @@ const Delivery = require('../models/Delivery');
 const { createAuditLog } = require('../utils/auditLogger');
 const { generateInvoicePDF } = require('../utils/pdfGenerator');
 const { checkServiceability } = require('../utils/distance');
-const { sanitizeSort, parsePositiveInt, parsePagination } = require('../utils/security');
+const { sanitizeSort, parsePositiveInt, parsePagination, parseObjectId, parseEnum } = require('../utils/security');
 const { clientErrorMessage } = require('../utils/errors');
 const { withTransaction } = require('../utils/transaction');
+const { invalidateCache } = require('../utils/cache');
 const {
   roundCurrency,
   parseWeightToGrams,
@@ -143,10 +145,25 @@ async function reverseOrderFinancials(order, session) {
 
   // Inventory is always restored, even when the order was already fully paid or
   // fully settled (there is no balance left to reverse, but the goods return).
+  // Batch stock restoration into a single bulkWrite instead of per-item queries.
+  const incByProduct = new Map();
   for (const item of order.items) {
-    const stockUpdate = Product.findByIdAndUpdate(item.product, { $inc: stockIncrementForOrderItem(item) });
-    if (session) stockUpdate.session(session);
-    await stockUpdate;
+    const prodId = String(item.product);
+    const prev = incByProduct.get(prodId) || { _id: item.product, inc: {} };
+    const delta = stockIncrementForOrderItem(item);
+    for (const [k, v] of Object.entries(delta)) {
+      prev.inc[k] = (prev.inc[k] || 0) + v;
+    }
+    incByProduct.set(prodId, prev);
+  }
+  if (incByProduct.size > 0) {
+    const bulkOps = Array.from(incByProduct.values()).map(({ _id, inc }) => ({
+      updateOne: {
+        filter: { _id },
+        update: { $inc: inc }
+      }
+    }));
+    await Product.bulkWrite(bulkOps, session ? { session } : {});
   }
 
   if (stillOwed <= EPSILON) return;
@@ -205,8 +222,19 @@ exports.createOrder = async (req, res) => {
     const orderItems = [];
     const stockUpdates = [];
 
+    const requestedProductIds = [...new Set(
+      items
+        .map((item) => item.product)
+        .filter((id) => mongoose.Types.ObjectId.isValid(id))
+        .map(String)
+    )];
+    const prefetchedProducts = requestedProductIds.length
+      ? await Product.find({ _id: { $in: requestedProductIds } })
+      : [];
+    const productById = new Map(prefetchedProducts.map((p) => [String(p._id), p]));
+
     for (const item of items) {
-      const product = await Product.findById(item.product);
+      const product = productById.get(String(item.product));
       if (!product) return res.status(404).json({ success: false, message: 'Product not found' });
       if (product.status === 'inactive') return res.status(400).json({ success: false, message: `${product.name} is no longer available` });
 
@@ -396,8 +424,19 @@ exports.createOrder = async (req, res) => {
       throw error;
     }
 
-    for (const notification of lowStockNotifications) {
-      await Notification.create(notification);
+    const scheduleLabel = deliveryType === 'scheduled' ? ` 📅 Scheduled: ${new Date(scheduledDate).toLocaleDateString('en-IN')} ${timeSlot}` : ' ⚡ Instant';
+    const notificationsToCreate = [
+      ...lowStockNotifications,
+      { title: 'New Order', message: `Order #${order.orderNumber} from ${req.user.name} — ₹${totalAmount} (${serviceCheck.distance} KM)${scheduleLabel}`, type: 'order', recipientRole: 'admin', link: `/admin/orders`, metadata: { orderId: order._id } },
+      { title: '✅ Order Received', message: `Your order #${order.orderNumber} has been received! Estimated delivery: ${estimatedDeliveryTime.toLocaleString('en-IN')}.`, type: 'order', recipient: req.user._id, link: `/orders/${order._id}`, metadata: { orderId: order._id } }
+    ];
+
+    if (deliveryType === 'scheduled') {
+      notificationsToCreate.push({
+        title: '📅 Delivery Scheduled',
+        message: `Your order #${order.orderNumber} is scheduled for delivery on ${new Date(scheduledDate).toLocaleDateString('en-IN')} between ${timeSlot}.`,
+        type: 'order', recipient: req.user._id
+      });
     }
 
     // Credit handling (already validated above)
@@ -408,20 +447,8 @@ exports.createOrder = async (req, res) => {
 
     await User.findByIdAndUpdate(req.user._id, { $inc: { totalOrders: 1, totalSpent: totalAmount, pendingAmount: finalPaymentMethod === 'credit' ? 0 : totalAmount } });
 
-    // Notifications
-    const scheduleLabel = deliveryType === 'scheduled' ? ` 📅 Scheduled: ${new Date(scheduledDate).toLocaleDateString('en-IN')} ${timeSlot}` : ' ⚡ Instant';
-    await Notification.create({ title: 'New Order', message: `Order #${order.orderNumber} from ${req.user.name} — ₹${totalAmount} (${serviceCheck.distance} KM)${scheduleLabel}`, type: 'order', recipientRole: 'admin', link: `/admin/orders`, metadata: { orderId: order._id } });
-
-    // Notify customer
-    await Notification.create({ title: '✅ Order Received', message: `Your order #${order.orderNumber} has been received! Estimated delivery: ${estimatedDeliveryTime.toLocaleString('en-IN')}.`, type: 'order', recipient: req.user._id, link: `/orders/${order._id}`, metadata: { orderId: order._id } });
-
-    if (deliveryType === 'scheduled') {
-      await Notification.create({
-        title: '📅 Delivery Scheduled',
-        message: `Your order #${order.orderNumber} is scheduled for delivery on ${new Date(scheduledDate).toLocaleDateString('en-IN')} between ${timeSlot}.`,
-        type: 'order', recipient: req.user._id
-      });
-    }
+    await Notification.insertMany(notificationsToCreate);
+    await invalidateCache('products', 'dashboard');
 
     await createAuditLog(req.user._id, 'order_create', 'order', order._id, { orderNumber: order.orderNumber, distance: serviceCheck.distance, deliveryType: deliveryType || 'instant' }, req);
 
@@ -437,16 +464,31 @@ exports.getOrders = async (req, res) => {
     const { status, paymentStatus, deliveryType, scheduledDate, timeSlot, userId, page = 1, limit = 20, sort = '-createdAt' } = req.query;
     const paging = parsePagination(page, limit);
     const query = {};
-    if (req.user.role === 'customer') query.user = req.user._id;
-    else if (userId) query.user = userId;
-    if (status) query.orderStatus = status;
-    if (paymentStatus) query.paymentStatus = paymentStatus;
-    if (deliveryType) query.deliveryType = deliveryType;
-    if (timeSlot) query['scheduledDelivery.timeSlot'] = timeSlot;
+    if (!['admin', 'manager'].includes(req.user.role)) {
+      if (userId) {
+        const requestedUserId = parseObjectId(userId, 'userId');
+        if (requestedUserId !== req.user._id.toString()) {
+          return res.status(403).json({ success: false, message: 'Not authorized to view other users\' orders' });
+        }
+      }
+      query.user = req.user._id;
+    } else if (userId) {
+      query.user = parseObjectId(userId, 'userId');
+    }
+    if (status) query.orderStatus = parseEnum(status, ['pending', 'confirmed', 'processing', 'out_for_delivery', 'delivered', 'cancelled'], 'status');
+    if (paymentStatus) query.paymentStatus = parseEnum(paymentStatus, ['pending', 'partial', 'paid', 'refunded'], 'paymentStatus');
+    if (deliveryType) query.deliveryType = parseEnum(deliveryType, ['instant', 'scheduled'], 'deliveryType');
+    if (timeSlot) query['scheduledDelivery.timeSlot'] = parseEnum(timeSlot, TIME_SLOTS, 'timeSlot');
 
     if (scheduledDate) {
-      const [year, month, day] = scheduledDate.split('-');
+      if (typeof scheduledDate !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(scheduledDate)) {
+        return res.status(400).json({ success: false, message: 'Invalid scheduledDate format. Use YYYY-MM-DD.' });
+      }
+      const [year, month, day] = scheduledDate.split('-').map(Number);
       const dayStart = new Date(year, month - 1, day);
+      if (!Number.isFinite(dayStart.getTime()) || dayStart.getFullYear() !== year || dayStart.getMonth() !== month - 1 || dayStart.getDate() !== day) {
+        return res.status(400).json({ success: false, message: 'Invalid scheduledDate' });
+      }
       const dayEnd = new Date(dayStart);
       dayEnd.setDate(dayEnd.getDate() + 1);
       query['scheduledDelivery.date'] = { $gte: dayStart, $lt: dayEnd };
@@ -502,7 +544,7 @@ exports.getOrders = async (req, res) => {
     res.json({ success: true, data, pagination: { total, page: paging.page, pages: Math.ceil(total / paging.limit) } });
   } catch (error) {
     console.error('❌ orderController error:', error);
-    res.status(500).json({ success: false, message: clientErrorMessage(error) });
+    res.status(error.status || 500).json({ success: false, message: clientErrorMessage(error) });
   }
 };
 
@@ -568,27 +610,31 @@ exports.getTimeSlots = async (req, res) => {
 
 exports.getOrderById = async (req, res) => {
   try {
-    const order = await Order.findById(req.params.id)
+    const orderId = parseObjectId(req.params.id, 'orderId');
+    const order = await Order.findById(orderId)
       .populate('user', 'name mobile email address customerType')
       .populate('items.product', 'name image')
       .populate('scheduledDelivery.rescheduledBy', 'name');
     if (!order) return res.status(404).json({ success: false, message: 'Order not found' });
-    if (req.user.role === 'customer' && order.user._id.toString() !== req.user._id.toString()) return res.status(403).json({ success: false, message: 'Not authorized' });
+    if (!['admin', 'manager'].includes(req.user.role) && order.user._id.toString() !== req.user._id.toString()) {
+      return res.status(403).json({ success: false, message: 'Not authorized' });
+    }
     res.json({ success: true, data: order });
   } catch (error) {
     console.error('❌ orderController error:', error);
-    res.status(500).json({ success: false, message: clientErrorMessage(error) });
+    res.status(error.status || 500).json({ success: false, message: clientErrorMessage(error) });
   }
 };
 
 exports.rescheduleOrder = async (req, res) => {
   try {
     const { scheduledDate, timeSlot } = req.body;
-    const order = await Order.findById(req.params.id);
+    const orderId = parseObjectId(req.params.id, 'orderId');
+    const order = await Order.findById(orderId);
     if (!order) return res.status(404).json({ success: false, message: 'Order not found' });
 
-    // Customer can only reschedule their own orders
-    if (req.user.role === 'customer' && order.user.toString() !== req.user._id.toString()) {
+    // Only admin/manager or the order owner can reschedule
+    if (!['admin', 'manager'].includes(req.user.role) && order.user.toString() !== req.user._id.toString()) {
       return res.status(403).json({ success: false, message: 'Not authorized' });
     }
 
@@ -634,38 +680,41 @@ exports.rescheduleOrder = async (req, res) => {
 
     await order.save();
 
-    // Notify
-    await Notification.create({
+    const rescheduleNotifications = [{
       title: '🔄 Delivery Rescheduled',
       message: `Order #${order.orderNumber} rescheduled to ${new Date(scheduledDate).toLocaleDateString('en-IN')} (${timeSlot})`,
       type: 'order',
       recipient: order.user,
       metadata: { orderId: order._id }
-    });
+    }];
 
-    if (req.user.role !== 'customer') {
-      await Notification.create({
+    if (['admin', 'manager'].includes(req.user.role)) {
+      rescheduleNotifications.push({
         title: '🔄 Delivery Rescheduled by Admin',
         message: `Order #${order.orderNumber} rescheduled to ${new Date(scheduledDate).toLocaleDateString('en-IN')} (${timeSlot})`,
         type: 'order', recipientRole: 'admin'
       });
     }
 
+    await Notification.insertMany(rescheduleNotifications);
+    await invalidateCache('dashboard');
+
     res.json({ success: true, message: 'Delivery rescheduled successfully', data: order });
   } catch (error) {
     console.error('❌ orderController error:', error);
-    res.status(400).json({ success: false, message: clientErrorMessage(error) });
+    res.status(error.status || 400).json({ success: false, message: clientErrorMessage(error) });
   }
 };
 
 exports.updateOrderStatus = async (req, res) => {
   try {
+    const orderId = parseObjectId(req.params.id, 'orderId');
     const { orderStatus, note } = req.body;
     const allowedStatuses = ['pending', 'confirmed', 'processing', 'out_for_delivery', 'delivered', 'cancelled'];
     if (!allowedStatuses.includes(orderStatus)) {
       return res.status(400).json({ success: false, message: 'Invalid order status' });
     }
-    const order = await Order.findById(req.params.id);
+    const order = await Order.findById(orderId);
     if (!order) return res.status(404).json({ success: false, message: 'Order not found' });
 
     // Terminal states are permanent: a delivered or cancelled order must never
@@ -718,18 +767,20 @@ exports.updateOrderStatus = async (req, res) => {
       }
     });
 
-    // When dispatching a scheduled order, notify customer
+    const statusLabels = { pending: 'Order Received', confirmed: 'Order Confirmed', processing: 'Preparing Your Order', out_for_delivery: 'Out for Delivery', delivered: 'Delivered Successfully', cancelled: 'Order Cancelled' };
+    const statusNotifications = [];
     if (orderStatus === 'out_for_delivery') {
-      await Notification.create({
+      statusNotifications.push({
         title: '🚚 Out for Delivery',
         message: `Your order #${order.orderNumber} is on its way! Expected in about 30 minutes.`,
         type: 'delivery', recipient: order.user, link: `/orders/${order._id}`, priority: 'high'
       });
     }
+    statusNotifications.push({ title: '📦 Order Update', message: `Order #${order.orderNumber}: ${statusLabels[orderStatus] || orderStatus}`, type: 'order', recipient: order.user, link: `/orders/${order._id}` });
 
-    // Status-specific notification labels
-    const statusLabels = { pending: 'Order Received', confirmed: 'Order Confirmed', processing: 'Preparing Your Order', out_for_delivery: 'Out for Delivery', delivered: 'Delivered Successfully', cancelled: 'Order Cancelled' };
-    await Notification.create({ title: '📦 Order Update', message: `Order #${order.orderNumber}: ${statusLabels[orderStatus] || orderStatus}`, type: 'order', recipient: order.user, link: `/orders/${order._id}` });
+    await Notification.insertMany(statusNotifications);
+    await invalidateCache('products', 'dashboard');
+
     res.json({ success: true, message: 'Status updated', data: order });
   } catch (error) {
     console.error('❌ orderController error:', error);
@@ -739,11 +790,15 @@ exports.updateOrderStatus = async (req, res) => {
 
 exports.cancelOrder = async (req, res) => {
   try {
-    const order = await Order.findById(req.params.id);
+    const orderId = parseObjectId(req.params.id, 'orderId');
+    const order = await Order.findById(orderId);
     if (!order) return res.status(404).json({ success: false, message: 'Order not found' });
-    if (req.user.role === 'customer' && order.user.toString() !== req.user._id.toString()) return res.status(403).json({ success: false, message: 'Not authorized' });
+    const isPrivileged = ['admin', 'manager'].includes(req.user.role);
+    if (!isPrivileged && order.user.toString() !== req.user._id.toString()) {
+      return res.status(403).json({ success: false, message: 'Not authorized' });
+    }
     if (['delivered', 'cancelled'].includes(order.orderStatus)) return res.status(400).json({ success: false, message: 'Cannot cancel' });
-    if (req.user.role === 'customer' && !['pending', 'confirmed'].includes(order.orderStatus)) {
+    if (!isPrivileged && !['pending', 'confirmed'].includes(order.orderStatus)) {
       return res.status(400).json({ success: false, message: 'Order can no longer be cancelled by customer' });
     }
 
@@ -765,18 +820,20 @@ exports.cancelOrder = async (req, res) => {
       }
     });
 
+    await invalidateCache('products', 'dashboard');
     res.json({ success: true, message: 'Order cancelled', data: order });
   } catch (error) {
     console.error('❌ orderController error:', error);
-    res.status(400).json({ success: false, message: clientErrorMessage(error) });
+    res.status(error.status || 400).json({ success: false, message: clientErrorMessage(error) });
   }
 };
 
 exports.getOrderInvoice = async (req, res) => {
   try {
-    const order = await Order.findById(req.params.id).populate('user', 'name mobile email address');
+    const orderId = parseObjectId(req.params.id, 'orderId');
+    const order = await Order.findById(orderId).populate('user', 'name mobile email address');
     if (!order) return res.status(404).json({ success: false, message: 'Not found' });
-    if (req.user.role === 'customer' && order.user._id.toString() !== req.user._id.toString()) {
+    if (!['admin', 'manager'].includes(req.user.role) && order.user._id.toString() !== req.user._id.toString()) {
       return res.status(403).json({ success: false, message: 'Not authorized to access this invoice' });
     }
     const pdfBuffer = await generateInvoicePDF(order, order.user);
@@ -784,6 +841,6 @@ exports.getOrderInvoice = async (req, res) => {
     res.send(pdfBuffer);
   } catch (error) {
     console.error('❌ orderController error:', error);
-    res.status(500).json({ success: false, message: clientErrorMessage(error) });
+    res.status(error.status || 500).json({ success: false, message: clientErrorMessage(error) });
   }
 };

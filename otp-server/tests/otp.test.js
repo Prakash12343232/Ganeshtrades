@@ -37,14 +37,32 @@ describe('OTP Microservice — Comprehensive Test Suite', () => {
     }
   });
 
-  // 1. Health Check Test
-  describe('GET /api/health', () => {
+  // 1. Health Check Tests
+  describe('GET /api/health, /api/health/live & /api/health/ready', () => {
     it('should return 200 OK and healthy status', async () => {
       const res = await request(app).get('/api/health');
       expect(res.statusCode).toEqual(200);
       expect(res.body.success).toBe(true);
       expect(res.body.service).toBe('otp-service');
       expect(res.body.status).toBe('healthy');
+    });
+
+    it('should return 200 OK on liveness probe /api/health/live', async () => {
+      const res = await request(app).get('/api/health/live');
+      expect(res.statusCode).toEqual(200);
+      expect(res.body.success).toBe(true);
+      expect(res.body.status).toBe('alive');
+    });
+
+    it('should return 200 when ready or 503 when MongoDB is disconnected on /api/health/ready', async () => {
+      const res = await request(app).get('/api/health/ready');
+      if (mongoose.connection.readyState === 1) {
+        expect(res.statusCode).toEqual(200);
+        expect(res.body.status).toBe('ready');
+      } else {
+        expect(res.statusCode).toEqual(503);
+        expect(res.body.status).toBe('not_ready');
+      }
     });
   });
 

@@ -3,7 +3,6 @@ const router = express.Router();
 const jwt = require('jsonwebtoken');
 const crypto = require('crypto');
 const mongoose = require('mongoose');
-const rateLimit = require('express-rate-limit');
 const User = require('../models/User');
 const AuthSession = require('../models/AuthSession');
 const Order = require('../models/Order');
@@ -12,40 +11,13 @@ const OtpClient = require('../utils/otpClient');
 const { sendOtpSms } = require('../utils/sms');
 const { checkServiceability } = require('../utils/distance');
 const { protect } = require('../middleware/auth');
+const { authLimiter, otpLimiter, refreshLimiter, passwordStrengthLimiter } = require('../middleware/rateLimiters');
 const { createAuditLog } = require('../utils/auditLogger');
 const connectDB = require('../config/db');
 const { pickFields, normalizeMobile, generateOTP, hashOTP, verifyOTP, validatePasswordStrength, sanitizeUserForResponse } = require('../utils/security');
 const { clientErrorMessage } = require('../utils/errors');
 const { isTrustedCookieRequest } = require('../utils/origin');
 const googleAuth = require('../utils/googleAuth');
-
-// Rate Limiters
-const authLimiter = rateLimit({
-  windowMs: 15 * 60 * 1000,
-  max: 20,
-  standardHeaders: true,
-  legacyHeaders: false,
-  validate: { xForwardedForHeader: false, trustProxy: false },
-  message: { success: false, message: 'Too many authentication attempts. Please try again later.' }
-});
-
-const otpLimiter = rateLimit({
-  windowMs: 15 * 60 * 1000,
-  max: 10,
-  standardHeaders: true,
-  legacyHeaders: false,
-  validate: { xForwardedForHeader: false, trustProxy: false },
-  message: { success: false, message: 'Too many OTP requests from this IP, please try again after 15 minutes.' }
-});
-
-const refreshLimiter = rateLimit({
-  windowMs: 15 * 60 * 1000,
-  max: 60,
-  standardHeaders: true,
-  legacyHeaders: false,
-  validate: { xForwardedForHeader: false, trustProxy: false },
-  message: { success: false, message: 'Too many session refresh attempts. Please sign in again.' }
-});
 
 const ACCESS_TOKEN_EXPIRE = process.env.JWT_ACCESS_EXPIRE || '15m';
 const REFRESH_TOKEN_DAYS = Math.max(1, Number(process.env.JWT_REFRESH_DAYS || 30));
@@ -157,13 +129,42 @@ const generateToken = (id) => {
   return jwt.sign({ id, type: 'access', jti: crypto.randomUUID() }, jwtSecret, { expiresIn: ACCESS_TOKEN_EXPIRE, algorithm: 'HS256' });
 };
 
-const refreshCookieOptions = () => ({
-  httpOnly: true,
-  secure: process.env.NODE_ENV === 'production',
-  sameSite: process.env.NODE_ENV === 'production' ? 'none' : 'lax',
-  path: '/api/auth',
+const resolveRefreshCookieSettings = (req) => {
+  const isProduction = process.env.NODE_ENV === 'production';
+  const forwardedProto = String(req?.get?.('x-forwarded-proto') || '').split(',')[0].trim().toLowerCase();
+  const isHttps = isProduction || Boolean(req?.secure) || forwardedProto === 'https';
+
+  const configuredSameSite = String(process.env.COOKIE_SAMESITE || '').trim().toLowerCase();
+  let sameSite;
+  if (['strict', 'lax', 'none'].includes(configuredSameSite)) {
+    sameSite = configuredSameSite;
+  } else {
+    sameSite = isProduction ? 'none' : 'lax';
+  }
+
+  // Browsers reject SameSite=None cookies unless Secure=true
+  const secure = sameSite === 'none' ? true : Boolean(isHttps);
+
+  const opts = {
+    httpOnly: true,
+    secure,
+    sameSite,
+    path: '/api/auth'
+  };
+  if (process.env.COOKIE_DOMAIN) {
+    opts.domain = process.env.COOKIE_DOMAIN.trim();
+  }
+  return opts;
+};
+
+const refreshCookieOptions = (req) => ({
+  ...resolveRefreshCookieSettings(req),
   maxAge: REFRESH_TOKEN_DAYS * 24 * 60 * 60 * 1000
 });
+
+const clearRefreshCookie = (req, res) => {
+  res.clearCookie(REFRESH_COOKIE, resolveRefreshCookieSettings(req));
+};
 
 const issueRefreshSession = async (user, req, res, familyId = crypto.randomUUID()) => {
   const rawToken = crypto.randomBytes(48).toString('base64url');
@@ -175,7 +176,7 @@ const issueRefreshSession = async (user, req, res, familyId = crypto.randomUUID(
     ipAddress: req.ip,
     expiresAt: new Date(Date.now() + REFRESH_TOKEN_DAYS * 24 * 60 * 60 * 1000)
   });
-  res.cookie(REFRESH_COOKIE, rawToken, refreshCookieOptions());
+  res.cookie(REFRESH_COOKIE, rawToken, refreshCookieOptions(req));
   return session;
 };
 
@@ -192,7 +193,7 @@ const revokeRefreshCookie = async (req, res) => {
       { revokedAt: new Date() }
     );
   }
-  res.clearCookie(REFRESH_COOKIE, { ...refreshCookieOptions(), maxAge: undefined });
+  clearRefreshCookie(req, res);
 };
 
 const sendAuthResult = async (user, req, res, statusCode = 200, message = 'Login successful') => {
@@ -384,7 +385,7 @@ router.post('/google', authLimiter, async (req, res) => {
 // @route   POST /api/auth/google/link
 // @desc    Link an existing authenticated account to a verified Google account
 // @access  Private (requires existing Bearer token)
-router.post('/google/link', protect, async (req, res) => {
+router.post('/google/link', authLimiter, protect, async (req, res) => {
   try {
     const { credential, idToken } = req.body;
     const tokenToVerify = credential || idToken;
@@ -481,7 +482,7 @@ router.post('/refresh', refreshLimiter, async (req, res) => {
     }
 
     if (!isValidRefreshToken(rawToken)) {
-      res.clearCookie(REFRESH_COOKIE, { ...refreshCookieOptions(), maxAge: undefined });
+      clearRefreshCookie(req, res);
       return res.status(401).json({ success: false, message: 'Session expired. Please sign in again.' });
     }
 
@@ -501,13 +502,13 @@ router.post('/refresh', refreshLimiter, async (req, res) => {
           { familyId: existing.familyId, revokedAt: null },
           { $set: { revokedAt: now } }
         );
-        res.clearCookie(REFRESH_COOKIE, { ...refreshCookieOptions(), maxAge: undefined });
+        clearRefreshCookie(req, res);
         return res.status(401).json({ success: false, message: 'Session security check failed. Please sign in again.' });
       }
       if (existing && existing.expiresAt <= now) {
         await AuthSession.findByIdAndUpdate(existing._id, { $set: { revokedAt: now } });
       }
-      res.clearCookie(REFRESH_COOKIE, { ...refreshCookieOptions(), maxAge: undefined });
+      clearRefreshCookie(req, res);
       return res.status(401).json({ success: false, message: 'Session expired. Please sign in again.' });
     }
 
@@ -517,7 +518,7 @@ router.post('/refresh', refreshLimiter, async (req, res) => {
         { familyId: claimed.familyId, revokedAt: null },
         { $set: { revokedAt: now } }
       );
-      res.clearCookie(REFRESH_COOKIE, { ...refreshCookieOptions(), maxAge: undefined });
+      clearRefreshCookie(req, res);
       return res.status(401).json({ success: false, message: 'Account is not active.' });
     }
 
@@ -537,7 +538,7 @@ router.post('/refresh', refreshLimiter, async (req, res) => {
     });
   } catch (error) {
     console.error('❌ /auth/refresh error:', error);
-    res.clearCookie(REFRESH_COOKIE, { ...refreshCookieOptions(), maxAge: undefined });
+    clearRefreshCookie(req, res);
     return res.status(401).json({ success: false, message: 'Session refresh failed. Please sign in again.' });
   }
 });
@@ -563,7 +564,7 @@ router.post('/logout-all', protect, async (req, res) => {
   setNoStoreHeaders(res);
   try {
     await revokeUserSessions(req.user._id);
-    res.clearCookie(REFRESH_COOKIE, { ...refreshCookieOptions(), maxAge: undefined });
+    clearRefreshCookie(req, res);
     return res.json({ success: true, message: 'All sessions logged out successfully' });
   } catch (error) {
     console.error('❌ /auth/logout-all error:', error);
@@ -576,7 +577,7 @@ router.post('/logout-all', protect, async (req, res) => {
 //          identifiers are erased; order/invoice records are retained as
 //          required by tax and accounting laws.
 // @access  Private
-router.delete('/account', protect, async (req, res) => {
+router.delete('/account', authLimiter, protect, async (req, res) => {
   try {
     const user = await User.findById(req.user._id);
 
@@ -630,7 +631,7 @@ router.delete('/account', protect, async (req, res) => {
       }
     );
 
-    res.clearCookie(REFRESH_COOKIE, { ...refreshCookieOptions(), maxAge: undefined });
+    clearRefreshCookie(req, res);
     await createAuditLog(user._id, 'account_self_delete', 'user', user._id, { personalDataErased: true }, req);
 
     return res.json({ success: true, message: 'Account deleted. Your personal data has been erased.' });
@@ -926,8 +927,8 @@ router.post('/login', authLimiter, async (req, res) => {
         return res.status(401).json({ success: false, message: 'Account setup incomplete. Please use OTP login.' });
       }
 
-      const isMatch = await user.comparePassword(password);
-      if (!isMatch) {
+      const { matched, needsUpgrade } = await user.verifyPasswordWithUpgrade(password);
+      if (!matched) {
         user.loginAttempts += 1;
         
         // Lock account after 5 failed attempts for 15 minutes
@@ -939,10 +940,18 @@ router.post('/login', authLimiter, async (req, res) => {
         return res.status(401).json({ success: false, message: 'Invalid credentials' });
       }
 
-      // Successful password login, reset attempts
-      if (user.loginAttempts > 0) {
+      // Successful password login: reset attempts and transparently upgrade legacy bcrypt hashes to Argon2id
+      let userDirty = false;
+      if (user.loginAttempts > 0 || user.lockUntil) {
         user.loginAttempts = 0;
         user.lockUntil = undefined;
+        userDirty = true;
+      }
+      if (needsUpgrade) {
+        user.password = password;
+        userDirty = true;
+      }
+      if (userDirty) {
         await user.save();
       }
     }
@@ -1032,7 +1041,7 @@ router.put('/profile', protect, async (req, res) => {
 // @route   PUT /api/auth/password
 // @desc    Change password
 // @access  Private
-router.put('/password', protect, async (req, res) => {
+router.put('/password', authLimiter, protect, async (req, res) => {
   try {
     const { currentPassword, newPassword } = req.body;
     if (!currentPassword || !newPassword) {
@@ -1053,7 +1062,7 @@ router.put('/password', protect, async (req, res) => {
     await user.save();
     await revokeUserSessions(user._id);
     setNoStoreHeaders(res);
-    res.clearCookie(REFRESH_COOKIE, { ...refreshCookieOptions(), maxAge: undefined });
+    clearRefreshCookie(req, res);
 
     res.json({ success: true, message: 'Password updated successfully' });
   } catch (error) {
@@ -1189,7 +1198,7 @@ router.post('/reset-password', authLimiter, async (req, res) => {
 // @route   POST /api/auth/validate-password
 // @desc    Check password strength (no auth required — used in registration form)
 // @access  Public
-router.post('/validate-password', (req, res) => {
+router.post('/validate-password', passwordStrengthLimiter, (req, res) => {
   const result = validatePasswordStrength(req.body.password);
   res.json({ success: true, data: result });
 });

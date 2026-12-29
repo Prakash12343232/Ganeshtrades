@@ -1,6 +1,8 @@
 const express = require('express');
 const router = express.Router();
 const { protect, authorize } = require('../middleware/auth');
+const { checkoutLimiter } = require('../middleware/rateLimiters');
+const { idempotencyMiddleware } = require('../middleware/idempotency');
 const {
   createOrder,
   getOrders,
@@ -13,8 +15,8 @@ const {
   getOrderInvoice
 } = require('../controllers/orderController');
 
-// ─── POST /api/orders — Create order ───
-router.post('/', protect, createOrder);
+// ─── POST /api/orders — Create order (idempotent when Idempotency-Key header is sent) ───
+router.post('/', protect, checkoutLimiter, idempotencyMiddleware('POST:/api/orders'), createOrder);
 
 // ─── GET /api/orders — List orders (with scheduling filters) ───
 router.get('/', protect, getOrders);
@@ -38,6 +40,6 @@ router.put('/:id/status', protect, authorize('admin', 'manager'), updateOrderSta
 router.put('/:id/cancel', protect, cancelOrder);
 
 // ─── GET /api/orders/:id/invoice ───
-router.get('/:id/invoice', protect, getOrderInvoice);
+router.get('/:id/invoice', protect, checkoutLimiter, getOrderInvoice);
 
 module.exports = router;

@@ -86,4 +86,30 @@ describe('MyProductRequests page', () => {
       }));
     });
   });
+
+  it('paginates customer product requests when multiple pages exist', async () => {
+    getMyProductRequests
+      .mockResolvedValueOnce({
+        data: {
+          data: [{ _id: 'r1', productName: 'Samrat Atta', quantityRequested: 2, unit: 'packet', status: 'pending', createdAt: '2026-04-01T10:00:00.000Z' }],
+          pagination: { total: 30, page: 1, pages: 2 }
+        }
+      })
+      .mockResolvedValue({
+        data: {
+          data: [{ _id: 'r9', productName: 'Moong Dal', quantityRequested: 1, unit: 'kg', status: 'pending', createdAt: '2026-04-01T10:00:00.000Z' }],
+          pagination: { total: 30, page: 2, pages: 2 }
+        }
+      });
+
+    render(<MyProductRequests />);
+    await screen.findByText('Samrat Atta');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Next page' }));
+
+    await waitFor(() => {
+      expect(getMyProductRequests).toHaveBeenLastCalledWith({ page: 2, limit: 20 });
+    });
+    expect(await screen.findByText('Moong Dal')).toBeInTheDocument();
+  });
 });

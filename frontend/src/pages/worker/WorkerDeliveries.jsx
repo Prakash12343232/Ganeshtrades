@@ -1,7 +1,8 @@
 import { useState, useEffect } from 'react';
-import { Link } from 'react-router-dom';
 import { getWorkerDeliveries, updateWorkerDeliveryStatus, workerCollectPayment } from '../../services/api';
 import { FiPackage, FiMapPin, FiPhone, FiCheck, FiX, FiTruck, FiDollarSign, FiAlertTriangle, FiRefreshCw } from 'react-icons/fi';
+import { CardListSkeleton } from '../../components/common/Skeleton';
+import EmptyState from '../../components/common/EmptyState';
 import toast from 'react-hot-toast';
 
 const STATUS_COLORS = {
@@ -97,17 +98,12 @@ export default function WorkerDeliveries() {
     }
   };
 
-  const outstanding = (order) => {
-    if (!order) return 0;
-    return Math.max(0, (order.finalAmount || 0));
-  };
-
   return (
     <div className="space-y-4 pb-20 sm:pb-4">
       {/* Header */}
-      <div className="flex items-center justify-between">
+      <div className="flex items-center justify-between gap-2">
         <h1 className="text-xl font-bold text-white">My Deliveries</h1>
-        <button onClick={loadDeliveries} className="p-2 text-slate-400 hover:text-purple-400 transition-colors">
+        <button onClick={loadDeliveries} aria-label="Refresh deliveries" className="p-2 text-slate-400 hover:text-purple-400 transition-colors">
           <FiRefreshCw className={loading ? 'animate-spin' : ''} />
         </button>
       </div>
@@ -124,14 +120,15 @@ export default function WorkerDeliveries() {
 
       {/* List */}
       {loading ? (
-        <div className="flex items-center justify-center h-40">
-          <div className="animate-spin rounded-full h-8 w-8 border-t-2 border-purple-400" />
-        </div>
+        <CardListSkeleton count={3} />
       ) : deliveries.length === 0 ? (
-        <div className="text-center py-16 text-slate-500">
-          <FiPackage className="mx-auto text-4xl mb-3 opacity-40" />
-          <p className="font-medium">No deliveries in this view</p>
-        </div>
+        <EmptyState
+          icon={<FiPackage className="w-6 h-6" />}
+          title={filter === 'active' ? 'No active deliveries' : 'No deliveries in this view'}
+          description={filter === 'active' ? 'All caught up! Check all deliveries or refresh for new assignments.' : 'Switch filters or refresh to check for updated delivery records.'}
+          action={filter !== 'all' ? { label: 'View All Deliveries', onClick: () => setFilter('all') } : { label: 'Refresh', onClick: loadDeliveries }}
+          secondaryAction={filter !== 'all' ? { label: 'Refresh', onClick: loadDeliveries } : undefined}
+        />
       ) : (
         <div className="space-y-3">
           {deliveries.map(d => {

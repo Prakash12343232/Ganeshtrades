@@ -3,6 +3,8 @@ import { getTodayPriority, updateDeliveryStatus, getDeliveries } from '../../ser
 import toast from 'react-hot-toast';
 import { FiTruck, FiMapPin, FiClock, FiCalendar, FiAlertTriangle, FiZap, FiGrid, FiList } from 'react-icons/fi';
 import { useTimeSlots } from '../../utils/useTimeSlots';
+import { CardListSkeleton, TableSkeleton } from '../../components/common/Skeleton';
+import EmptyState from '../../components/common/EmptyState';
 
 const DELIVERY_STATUSES = ['assigned', 'picked_up', 'on_the_way', 'delivered', 'failed'];
 const HISTORY_STATUS_COLORS = {
@@ -67,12 +69,28 @@ export default function AdminDeliveries() {
   };
 
   const handleUpdate = async (id, status) => {
+    const prevData = data;
+    const prevHistory = historyData;
+    setData(prev => {
+      if (!prev) return prev;
+      const patch = list => (list || []).map(item => (item._id === id ? { ...item, status } : item));
+      return {
+        ...prev,
+        late: patch(prev.late),
+        today: patch(prev.today),
+        instant: patch(prev.instant),
+        future: patch(prev.future),
+      };
+    });
+    setHistoryData(prev => prev.map(item => (item._id === id ? { ...item, status } : item)));
     try {
       await updateDeliveryStatus(id, { status });
       toast.success('Status updated');
       if (view === 'priority') fetchPriority();
       else fetchHistory(historyPagination.page);
     } catch (err) {
+      setData(prevData);
+      setHistoryData(prevHistory);
       toast.error(err.response?.data?.message || 'Failed to update delivery');
     }
   };
@@ -88,7 +106,7 @@ export default function AdminDeliveries() {
   );
 
   return (
-    <div className="animate-fadeIn">
+    <div>
       <div className="flex items-center justify-between mb-6 flex-wrap gap-4">
         <div>
           <h1 className="text-2xl font-bold text-gray-800">Delivery Management</h1>
@@ -106,9 +124,16 @@ export default function AdminDeliveries() {
 
       {view === 'priority' ? (
         loading ? (
-          <div className="text-center py-10">Loading...</div>
+          <CardListSkeleton count={4} variant="light" />
         ) : !data ? (
-          <div className="text-center py-10 text-gray-500">Failed to load deliveries. Please try again.</div>
+          <EmptyState
+            variant="light"
+            icon={<FiAlertTriangle className="w-6 h-6" />}
+            title="Could not load priority deliveries"
+            description="Something went wrong while fetching today's dispatch queue."
+            action={{ label: 'Retry', onClick: fetchPriority }}
+            secondaryAction={{ label: 'View All Deliveries', onClick: () => setView('history') }}
+          />
         ) : (
           <>
             {/* Priority Tabs */}
@@ -116,7 +141,7 @@ export default function AdminDeliveries() {
               <button onClick={() => setTab('late')} className={`p-4 rounded-xl border text-left transition-all ${tab === 'late' ? 'bg-red-500 border-red-600 text-white shadow-lg' : 'bg-white border-red-100 hover:border-red-300'}`}>
                 <div className="flex items-center justify-between mb-2">
                   <FiAlertTriangle className={tab === 'late' ? 'text-red-200' : 'text-red-500'} />
-                  <span className={`text-2xl font-bold ${tab === 'late' ? 'text-white' : 'text-red-600'}`}>{data?.stats?.lateCount || 0}</span>
+                  <span className={`text-2xl font-bold tabular-nums ${tab === 'late' ? 'text-white' : 'text-red-600'}`}>{data?.stats?.lateCount || 0}</span>
                 </div>
                 <p className={`font-semibold ${tab === 'late' ? 'text-white' : 'text-gray-800'}`}>Late Deliveries</p>
                 <p className={`text-xs mt-1 ${tab === 'late' ? 'text-red-100' : 'text-gray-500'}`}>Scheduled date passed</p>
@@ -125,7 +150,7 @@ export default function AdminDeliveries() {
               <button onClick={() => setTab('today')} className={`p-4 rounded-xl border text-left transition-all ${tab === 'today' ? 'bg-emerald-600 border-emerald-700 text-white shadow-lg' : 'bg-white border-emerald-100 hover:border-emerald-300'}`}>
                 <div className="flex items-center justify-between mb-2">
                   <FiCalendar className={tab === 'today' ? 'text-emerald-200' : 'text-emerald-500'} />
-                  <span className={`text-2xl font-bold ${tab === 'today' ? 'text-white' : 'text-emerald-600'}`}>{data?.stats?.todayCount || 0}</span>
+                  <span className={`text-2xl font-bold tabular-nums ${tab === 'today' ? 'text-white' : 'text-emerald-600'}`}>{data?.stats?.todayCount || 0}</span>
                 </div>
                 <p className={`font-semibold ${tab === 'today' ? 'text-white' : 'text-gray-800'}`}>Today's Schedule</p>
                 <p className={`text-xs mt-1 ${tab === 'today' ? 'text-emerald-100' : 'text-gray-500'}`}>High priority slots</p>
@@ -134,7 +159,7 @@ export default function AdminDeliveries() {
               <button onClick={() => setTab('instant')} className={`p-4 rounded-xl border text-left transition-all ${tab === 'instant' ? 'bg-amber-500 border-amber-600 text-white shadow-lg' : 'bg-white border-amber-100 hover:border-amber-300'}`}>
                 <div className="flex items-center justify-between mb-2">
                   <FiZap className={tab === 'instant' ? 'text-amber-200' : 'text-amber-500'} />
-                  <span className={`text-2xl font-bold ${tab === 'instant' ? 'text-white' : 'text-amber-600'}`}>{data?.stats?.instantCount || 0}</span>
+                  <span className={`text-2xl font-bold tabular-nums ${tab === 'instant' ? 'text-white' : 'text-amber-600'}`}>{data?.stats?.instantCount || 0}</span>
                 </div>
                 <p className={`font-semibold ${tab === 'instant' ? 'text-white' : 'text-gray-800'}`}>Instant Orders</p>
                 <p className={`text-xs mt-1 ${tab === 'instant' ? 'text-amber-100' : 'text-gray-500'}`}>Deliver ASAP</p>
@@ -143,7 +168,7 @@ export default function AdminDeliveries() {
               <button onClick={() => setTab('future')} className={`p-4 rounded-xl border text-left transition-all ${tab === 'future' ? 'bg-blue-500 border-blue-600 text-white shadow-lg' : 'bg-white border-blue-100 hover:border-blue-300'}`}>
                 <div className="flex items-center justify-between mb-2">
                   <FiClock className={tab === 'future' ? 'text-blue-200' : 'text-blue-500'} />
-                  <span className={`text-2xl font-bold ${tab === 'future' ? 'text-white' : 'text-blue-600'}`}>{data?.stats?.futureCount || 0}</span>
+                  <span className={`text-2xl font-bold tabular-nums ${tab === 'future' ? 'text-white' : 'text-blue-600'}`}>{data?.stats?.futureCount || 0}</span>
                 </div>
                 <p className={`font-semibold ${tab === 'future' ? 'text-white' : 'text-gray-800'}`}>Upcoming</p>
                 <p className={`text-xs mt-1 ${tab === 'future' ? 'text-blue-100' : 'text-gray-500'}`}>Scheduled for later</p>
@@ -217,9 +242,15 @@ export default function AdminDeliveries() {
                 </div>
               ))}
               {(data[tab] || []).length === 0 && (
-                <div className="col-span-full text-center py-16 bg-white rounded-2xl border border-gray-100">
-                  <span className="text-4xl block mb-3">📭</span>
-                  <p className="text-gray-500 font-medium">No deliveries in this queue</p>
+                <div className="col-span-full">
+                  <EmptyState
+                    variant="light"
+                    icon="📭"
+                    title="No deliveries in this queue"
+                    description="Check other priority buckets or browse the full delivery history."
+                    action={{ label: 'View All Deliveries', onClick: () => setView('history') }}
+                    secondaryAction={{ label: 'Refresh', onClick: fetchPriority }}
+                  />
                 </div>
               )}
             </div>
@@ -321,9 +352,16 @@ export default function AdminDeliveries() {
                 </tbody>
               </table>
             </div>
-            {historyLoading && <div className="text-center py-8 text-gray-400">Loading...</div>}
+            {historyLoading && <TableSkeleton rows={5} cols={8} variant="light" />}
             {!historyLoading && historyData.length === 0 && (
-              <div className="text-center py-10 text-gray-400">No deliveries found</div>
+              <EmptyState
+                variant="light"
+                compact
+                icon={<FiTruck className="w-6 h-6" />}
+                title="No deliveries found"
+                description={statusFilter || typeFilter || dateFilter || slotFilter ? 'No deliveries match your current filter selection.' : 'Assigned deliveries will appear here.'}
+                action={statusFilter || typeFilter || dateFilter || slotFilter ? { label: 'Clear Filters', onClick: resetHistoryFilters } : { label: 'View Priority Queue', onClick: () => setView('priority') }}
+              />
             )}
           </div>
 

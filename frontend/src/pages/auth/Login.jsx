@@ -61,11 +61,13 @@ export default function Login() {
       <div className="absolute -top-32 -left-32 w-96 h-96 bg-mint-500/10 rounded-full blur-3xl pointer-events-none" />
       <div className="absolute -bottom-32 -right-32 w-96 h-96 bg-mint-500/5 dark:bg-navy-800/30 rounded-full blur-3xl pointer-events-none" />
 
-      <div className="w-full max-w-md animate-fadeIn relative z-10 my-8">
+      <div className="w-full max-w-md gt-page-transition relative z-10 my-8">
         <div className="text-center mb-8">
           <img
             src="/logo.png"
             alt="Ganesh Trades Logo"
+            width={80}
+            height={80}
             className="w-20 h-20 object-contain mx-auto mb-4 drop-shadow-[0_10px_25px_rgba(52,211,153,0.3)] hover:scale-105 transition-transform"
           />
           <h1 className="text-3xl font-extrabold text-slate-900 dark:text-white tracking-tight">Welcome Back</h1>

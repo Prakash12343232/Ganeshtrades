@@ -5,6 +5,7 @@ const ProductRequest = require('../models/ProductRequest');
 const Notification = require('../models/Notification');
 const User = require('../models/User');
 const { protect, authorize } = require('../middleware/auth');
+const { writeActionLimiter } = require('../middleware/rateLimiters');
 const { createAuditLog } = require('../utils/auditLogger');
 const { sendWhatsAppMessage } = require('../utils/whatsapp');
 const { escapeRegex, parsePositiveInt, parsePagination, normalizeMobile } = require('../utils/security');
@@ -23,7 +24,7 @@ function formatEtaLabel(expectedAvailabilityDate, availabilityText) {
 }
 
 // POST /api/product-requests - Customer submits a product request
-router.post('/', protect, async (req, res) => {
+router.post('/', protect, writeActionLimiter, async (req, res) => {
   try {
     const productName = String(req.body?.productName || '').trim();
     const brand = String(req.body?.brand || '').trim().slice(0, 100);
@@ -252,49 +253,6 @@ router.get('/', protect, authorize('admin', 'manager'), async (req, res) => {
   }
 });
 
-// Helper to approve a single ProductRequest doc and send notifications
-async function approveSingleRequest(reqDoc, { adminUserId, expectedAvailabilityDate, availabilityText, adminNotes }) {
-  reqDoc.status = 'approved';
-  reqDoc.expectedAvailabilityDate = expectedAvailabilityDate || undefined;
-  reqDoc.availabilityText = availabilityText || '';
-  reqDoc.adminNotes = adminNotes || '';
-  reqDoc.reviewedBy = adminUserId;
-  reqDoc.reviewedAt = new Date();
-
-  const etaLabel = formatEtaLabel(expectedAvailabilityDate, availabilityText);
-  const customerUser = await User.findById(reqDoc.user).select('name mobile whatsappNumber whatsappConsent');
-
-  await Notification.create({
-    title: 'Product Request Approved',
-    message: `Good news! Your request for "${reqDoc.productName}"${reqDoc.packSize ? ` (${reqDoc.packSize})` : ''} has been approved. Expected availability: ${etaLabel}.`,
-    type: 'product_request',
-    priority: 'normal',
-    recipient: reqDoc.user,
-    link: '/product-requests',
-    metadata: { requestId: reqDoc._id, status: 'approved', availabilityText: etaLabel }
-  });
-
-  const waResult = await sendWhatsAppMessage({
-    mobile: reqDoc.contactMobile || customerUser?.whatsappNumber || customerUser?.mobile,
-    hasConsent: Boolean(reqDoc.whatsappConsent),
-    text: `Ganesh Trades Update: Your requested product "${reqDoc.productName}"${reqDoc.packSize ? ` (${reqDoc.packSize})` : ''} has been APPROVED and will be available ${etaLabel}.`,
-    templateName: process.env.WHATSAPP_TEMPLATE_PRODUCT_REQUEST_APPROVED,
-    templateParams: [customerUser?.name || 'Customer', reqDoc.productName, etaLabel]
-  });
-
-  reqDoc.notificationLog = {
-    inAppSent: true,
-    whatsappAttempted: waResult.attempted,
-    whatsappSent: waResult.sent,
-    whatsappStatus: waResult.status,
-    whatsappMessageId: waResult.messageId || '',
-    whatsappError: waResult.error || '',
-    attemptedAt: waResult.attemptedAt
-  };
-  await reqDoc.save();
-  return waResult;
-}
-
 // POST /api/product-requests/:id/approve - Admin approves request (+ optional grouped pending requests)
 router.post('/:id/approve', protect, authorize('admin'), async (req, res) => {
   try {
@@ -332,16 +290,85 @@ router.post('/:id/approve', protect, authorize('admin'), async (req, res) => {
       ? await ProductRequest.find({ normalizedKey: target.normalizedKey, status: 'pending' })
       : [target];
 
+    const customerIds = [...new Set(targets.map((d) => String(d.user)).filter(Boolean))];
+    const customerUsers = customerIds.length
+      ? await User.find({ _id: { $in: customerIds } }).select('name mobile whatsappNumber whatsappConsent').lean()
+      : [];
+    const userById = new Map(customerUsers.map((u) => [String(u._id), u]));
+
+    const etaLabel = formatEtaLabel(expectedAvailabilityDate, availabilityText);
+    const reviewedAt = new Date();
+    const notificationsToCreate = [];
+    const bulkOps = [];
     const notificationResults = [];
+
     for (const doc of targets) {
-      const wa = await approveSingleRequest(doc, {
-        adminUserId: req.user._id,
-        expectedAvailabilityDate,
-        availabilityText,
-        adminNotes
+      doc.status = 'approved';
+      doc.expectedAvailabilityDate = expectedAvailabilityDate || undefined;
+      doc.availabilityText = availabilityText || '';
+      doc.adminNotes = adminNotes || '';
+      doc.reviewedBy = req.user._id;
+      doc.reviewedAt = reviewedAt;
+
+      const customerUser = userById.get(String(doc.user));
+
+      notificationsToCreate.push({
+        title: 'Product Request Approved',
+        message: `Good news! Your request for "${doc.productName}"${doc.packSize ? ` (${doc.packSize})` : ''} has been approved. Expected availability: ${etaLabel}.`,
+        type: 'product_request',
+        priority: 'normal',
+        recipient: doc.user,
+        link: '/product-requests',
+        metadata: { requestId: doc._id, status: 'approved', availabilityText: etaLabel }
       });
-      notificationResults.push({ requestId: doc._id, whatsapp: wa });
+
+      const waResult = await sendWhatsAppMessage({
+        mobile: doc.contactMobile || customerUser?.whatsappNumber || customerUser?.mobile,
+        hasConsent: Boolean(doc.whatsappConsent),
+        text: `Ganesh Trades Update: Your requested product "${doc.productName}"${doc.packSize ? ` (${doc.packSize})` : ''} has been APPROVED and will be available ${etaLabel}.`,
+        templateName: process.env.WHATSAPP_TEMPLATE_PRODUCT_REQUEST_APPROVED,
+        templateParams: [customerUser?.name || 'Customer', doc.productName, etaLabel]
+      });
+
+      const notificationLog = {
+        inAppSent: true,
+        whatsappAttempted: waResult.attempted,
+        whatsappSent: waResult.sent,
+        whatsappStatus: waResult.status,
+        whatsappMessageId: waResult.messageId || '',
+        whatsappError: waResult.error || '',
+        attemptedAt: waResult.attemptedAt
+      };
+      doc.notificationLog = notificationLog;
+
+      bulkOps.push({
+        updateOne: {
+          filter: { _id: doc._id },
+          update: {
+            $set: {
+              status: 'approved',
+              expectedAvailabilityDate: expectedAvailabilityDate || null,
+              availabilityText: availabilityText || '',
+              adminNotes: adminNotes || '',
+              reviewedBy: req.user._id,
+              reviewedAt,
+              notificationLog
+            }
+          }
+        }
+      });
+
+      notificationResults.push({ requestId: doc._id, whatsapp: waResult });
     }
+
+    if (notificationsToCreate.length > 0) {
+      await Notification.insertMany(notificationsToCreate);
+    }
+    if (bulkOps.length > 0) {
+      await ProductRequest.bulkWrite(bulkOps);
+    }
+
+    const updatedTarget = targets.find((d) => String(d._id) === String(target._id)) || target;
 
     await createAuditLog(
       req.user._id,
@@ -351,7 +378,7 @@ router.post('/:id/approve', protect, authorize('admin'), async (req, res) => {
       {
         productName: target.productName,
         approvedCount: targets.length,
-        availabilityText: formatEtaLabel(expectedAvailabilityDate, availabilityText),
+        availabilityText: etaLabel,
         whatsappStatuses: notificationResults.map((r) => r.whatsapp.status)
       },
       req
@@ -360,7 +387,7 @@ router.post('/:id/approve', protect, authorize('admin'), async (req, res) => {
     res.json({
       success: true,
       message: `${targets.length} product request(s) approved`,
-      data: target,
+      data: updatedTarget,
       approvedCount: targets.length,
       notificationResults
     });
@@ -392,17 +419,27 @@ router.post('/:id/reject', protect, authorize('admin'), async (req, res) => {
       ? await ProductRequest.find({ normalizedKey: target.normalizedKey, status: 'pending' })
       : [target];
 
+    const customerIds = [...new Set(targets.map((d) => String(d.user)).filter(Boolean))];
+    const customerUsers = customerIds.length
+      ? await User.find({ _id: { $in: customerIds } }).select('name mobile whatsappNumber whatsappConsent').lean()
+      : [];
+    const userById = new Map(customerUsers.map((u) => [String(u._id), u]));
+
+    const reviewedAt = new Date();
+    const notificationsToCreate = [];
+    const bulkOps = [];
     const notificationResults = [];
+
     for (const doc of targets) {
       doc.status = 'rejected';
       doc.rejectionReason = rejectionReason;
       doc.adminNotes = adminNotes;
       doc.reviewedBy = req.user._id;
-      doc.reviewedAt = new Date();
+      doc.reviewedAt = reviewedAt;
 
-      const customerUser = await User.findById(doc.user).select('name mobile whatsappNumber whatsappConsent');
+      const customerUser = userById.get(String(doc.user));
 
-      await Notification.create({
+      notificationsToCreate.push({
         title: 'Product Request Update',
         message: `Your request for "${doc.productName}" could not be fulfilled right now.${rejectionReason ? ` Reason: ${rejectionReason}` : ''}`,
         type: 'product_request',
@@ -420,7 +457,7 @@ router.post('/:id/reject', protect, authorize('admin'), async (req, res) => {
         templateParams: [customerUser?.name || 'Customer', doc.productName, rejectionReason || 'Currently unavailable from supplier']
       });
 
-      doc.notificationLog = {
+      const notificationLog = {
         inAppSent: true,
         whatsappAttempted: waResult.attempted,
         whatsappSent: waResult.sent,
@@ -429,9 +466,35 @@ router.post('/:id/reject', protect, authorize('admin'), async (req, res) => {
         whatsappError: waResult.error || '',
         attemptedAt: waResult.attemptedAt
       };
-      await doc.save();
+      doc.notificationLog = notificationLog;
+
+      bulkOps.push({
+        updateOne: {
+          filter: { _id: doc._id },
+          update: {
+            $set: {
+              status: 'rejected',
+              rejectionReason,
+              adminNotes,
+              reviewedBy: req.user._id,
+              reviewedAt,
+              notificationLog
+            }
+          }
+        }
+      });
+
       notificationResults.push({ requestId: doc._id, whatsapp: waResult });
     }
+
+    if (notificationsToCreate.length > 0) {
+      await Notification.insertMany(notificationsToCreate);
+    }
+    if (bulkOps.length > 0) {
+      await ProductRequest.bulkWrite(bulkOps);
+    }
+
+    const updatedTarget = targets.find((d) => String(d._id) === String(target._id)) || target;
 
     await createAuditLog(
       req.user._id,
@@ -450,7 +513,7 @@ router.post('/:id/reject', protect, authorize('admin'), async (req, res) => {
     res.json({
       success: true,
       message: `${targets.length} product request(s) rejected`,
-      data: target,
+      data: updatedTarget,
       rejectedCount: targets.length,
       notificationResults
     });

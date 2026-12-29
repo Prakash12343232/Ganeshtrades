@@ -230,3 +230,51 @@ describe('ProductDetail Review Edit/Delete', () => {
     expect(await screen.findByRole('button', { name: 'Update Review' })).toBeInTheDocument();
   });
 });
+
+describe('ProductDetail Optimistic Helpful Vote', () => {
+  beforeEach(() => {
+    vi.resetAllMocks();
+    mockUseAuth.mockReturnValue({ user: { id: 'u1', name: 'Test User' } });
+    getProduct.mockResolvedValue({ data: { data: baseProduct } });
+    getProductReviews.mockResolvedValue(defaultReviewPage);
+    getAllReviews.mockResolvedValue({ data: { data: [] } });
+  });
+
+  it('optimistically increments helpful count immediately and reconciles server count', async () => {
+    let resolveHelpful;
+    markReviewHelpful.mockImplementation(() => new Promise(res => { resolveHelpful = res; }));
+
+    render(<ProductDetail />);
+    const helpfulBtn = await screen.findByRole('button', { name: /Helpful/ });
+    expect(helpfulBtn).toHaveAttribute('aria-pressed', 'false');
+    expect(helpfulBtn).toHaveTextContent('(0)');
+
+    fireEvent.click(helpfulBtn);
+
+    // Immediately incremented before the API resolves
+    expect(helpfulBtn).toHaveAttribute('aria-pressed', 'true');
+    expect(helpfulBtn).toHaveTextContent('(1)');
+
+    resolveHelpful({ data: { data: { helpfulCount: 2 } } });
+    await waitFor(() => {
+      expect(helpfulBtn).toHaveTextContent('(2)');
+      expect(toast.success).toHaveBeenCalledWith('Marked as helpful!');
+    });
+  });
+
+  it('rolls back helpful count and active state when markReviewHelpful fails', async () => {
+    markReviewHelpful.mockRejectedValueOnce(new Error('Network error'));
+
+    render(<ProductDetail />);
+    const helpfulBtn = await screen.findByRole('button', { name: /Helpful/ });
+    expect(helpfulBtn).toHaveTextContent('(0)');
+
+    fireEvent.click(helpfulBtn);
+
+    await waitFor(() => {
+      expect(toast.error).toHaveBeenCalledWith('Failed to update');
+    });
+    expect(helpfulBtn).toHaveAttribute('aria-pressed', 'false');
+    expect(helpfulBtn).toHaveTextContent('(0)');
+  });
+});

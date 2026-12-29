@@ -130,7 +130,7 @@ export default function Profile() {
             <span className="inline-block mt-1 px-3 py-0.5 bg-mint-500/10 border border-mint-500/30 text-mint-300 rounded-full text-xs font-semibold">{TYPE_LABELS[user?.customerType]}</span>
           </div>
         </div>
-        <div className="mt-6 grid grid-cols-4 gap-3 text-center relative z-10">
+        <div className="mt-6 grid grid-cols-2 sm:grid-cols-4 gap-3 text-center relative z-10">
           <div className="bg-navy-950/60 border border-navy-800 rounded-xl p-3"><p className="text-xl font-bold text-white">{user?.totalOrders || 0}</p><p className="text-xs text-slate-400">Orders</p></div>
           <div className="bg-navy-950/60 border border-navy-800 rounded-xl p-3"><p className="text-xl font-bold text-mint-400">₹{user?.totalSpent || 0}</p><p className="text-xs text-slate-400">Spent</p></div>
           <div className="bg-navy-950/60 border border-navy-800 rounded-xl p-3"><p className="text-xl font-bold text-amber-300">₹{user?.pendingAmount || 0}</p><p className="text-xs text-slate-400">Pending</p></div>
@@ -179,13 +179,13 @@ export default function Profile() {
       </div>
 
       {/* Tabs */}
-      <div className="flex gap-2 mb-6">
+      <div className="flex flex-wrap gap-2 mb-6">
         <button onClick={() => setTab('profile')} className={`px-4 py-2 rounded-xl text-sm font-semibold transition-all ${tab === 'profile' ? 'bg-mint-500 text-navy-950 shadow-lg shadow-mint-500/20' : 'bg-navy-900 text-slate-300 border border-navy-800 hover:border-mint-500/30'}`}>Edit Profile</button>
         <button onClick={() => setTab('security')} className={`px-4 py-2 rounded-xl text-sm font-semibold transition-all ${tab === 'security' ? 'bg-mint-500 text-navy-950 shadow-lg shadow-mint-500/20' : 'bg-navy-900 text-slate-300 border border-navy-800 hover:border-mint-500/30'}`}>Security & Accounts</button>
       </div>
 
       {tab === 'profile' ? (
-        <form onSubmit={handleProfile} className="bg-navy-900 rounded-2xl border border-navy-800 p-6 space-y-4">
+        <form onSubmit={handleProfile} className="bg-navy-900 rounded-2xl border border-navy-800 p-5 sm:p-6 space-y-4">
           <div>
             <label className="block text-sm font-medium text-slate-300 mb-1">Name</label>
             <input type="text" value={form.name} onChange={e => setForm({...form, name: e.target.value})}
@@ -222,7 +222,7 @@ export default function Profile() {
               </div>
             )}
           </div>
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <input type="text" value={form.address.street} onChange={e => setForm({...form, address: {...form.address, street: e.target.value}})}
               className="px-4 py-3 bg-navy-950 border border-navy-700 text-slate-100 rounded-xl focus:outline-none focus:ring-2 focus:ring-mint-500 placeholder-slate-500" placeholder="Street" />
             <input type="text" value={form.address.area} onChange={e => setForm({...form, address: {...form.address, area: e.target.value}})}
@@ -235,13 +235,13 @@ export default function Profile() {
 
           {/* Location Detection */}
           <div className="space-y-3">
-            <div className="flex items-center justify-between bg-navy-950 p-3 rounded-xl border border-navy-800">
-              <div className="flex items-center gap-2">
-                <FiMapPin className="text-mint-400" />
-                <span className="text-sm text-slate-300">{locationStatus || 'Update your location'}</span>
+            <div className="flex flex-wrap items-center justify-between gap-2 bg-navy-950 p-3 rounded-xl border border-navy-800">
+              <div className="flex items-center gap-2 min-w-0">
+                <FiMapPin className="text-mint-400 shrink-0" />
+                <span className="text-sm text-slate-300 truncate">{locationStatus || 'Update your location'}</span>
               </div>
               <button type="button" onClick={detectLocation} disabled={locating}
-                className="flex items-center gap-1 px-3 py-1.5 bg-mint-500 hover:bg-mint-400 rounded-lg text-xs text-navy-950 font-bold transition-colors disabled:opacity-50">
+                className="min-w-[130px] flex items-center justify-center gap-1 px-3 py-1.5 bg-mint-500 hover:bg-mint-400 rounded-lg text-xs text-navy-950 font-bold transition-colors disabled:opacity-50 shrink-0">
                 <FiCrosshair className={locating ? 'animate-spin' : ''} /> {locating ? 'Detecting...' : 'Update Location'}
               </button>
             </div>

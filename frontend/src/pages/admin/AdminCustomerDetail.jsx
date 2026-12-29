@@ -2,7 +2,9 @@ import { useState, useEffect, useCallback } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { getUser, updateUser, getOrders, getCreditHistory, lockCustomerKhata, unlockCustomerKhata } from '../../services/api';
 import toast from 'react-hot-toast';
-import { FiArrowLeft, FiPackage, FiCreditCard, FiEdit2, FiCheck, FiX, FiLock, FiUnlock } from 'react-icons/fi';
+import { FiArrowLeft, FiPackage, FiCreditCard, FiEdit2, FiCheck, FiX, FiLock, FiUnlock, FiUsers } from 'react-icons/fi';
+import { StatGridSkeleton, TableSkeleton } from '../../components/common/Skeleton';
+import EmptyState from '../../components/common/EmptyState';
 
 const ORDER_STATUS_COLORS = {
   pending: 'bg-yellow-100 text-yellow-700',
@@ -90,11 +92,18 @@ export default function AdminCustomerDetail() {
   };
 
   const handleToggleActive = async () => {
+    if (!user) return;
+    const prevUser = user;
+    const nextActive = !user.isActive;
+    setUser(prev => ({ ...prev, isActive: nextActive }));
     try {
-      await updateUser(id, { isActive: !user.isActive });
-      toast.success(user.isActive ? 'Deactivated' : 'Activated');
+      await updateUser(id, { isActive: nextActive });
+      toast.success(prevUser.isActive ? 'Deactivated' : 'Activated');
       fetchUser();
-    } catch { toast.error('Failed'); }
+    } catch {
+      setUser(prevUser);
+      toast.error('Failed');
+    }
   };
 
   const handleKhataSubmit = async (e) => {
@@ -125,11 +134,24 @@ export default function AdminCustomerDetail() {
   };
 
   if (loading) {
-    return <div className="flex items-center justify-center py-20"><div className="animate-spin rounded-full h-10 w-10 border-t-2 border-primary-500" /></div>;
+    return (
+      <div className="space-y-6">
+        <StatGridSkeleton count={4} variant="light" />
+        <TableSkeleton rows={5} cols={6} variant="light" />
+      </div>
+    );
   }
 
   if (!user) {
-    return <div className="text-center py-20 text-gray-500">Customer not found</div>;
+    return (
+      <EmptyState
+        variant="light"
+        icon={<FiUsers className="w-6 h-6" />}
+        title="Customer not found"
+        description="The requested customer profile could not be loaded or may have been deleted."
+        action={{ label: 'Back to Customers', to: '/admin/customers' }}
+      />
+    );
   }
 
   return (
@@ -303,7 +325,16 @@ export default function AdminCustomerDetail() {
               </tbody>
             </table>
           </div>
-          {orders.length === 0 && <div className="text-center py-10 text-gray-400">No orders found</div>}
+          {orders.length === 0 && (
+            <EmptyState
+              variant="light"
+              compact
+              icon={<FiPackage className="w-6 h-6" />}
+              title="No orders found"
+              description="This customer has not placed any orders yet."
+              action={{ label: 'Back to Customers', to: '/admin/customers' }}
+            />
+          )}
           {orderPagination.pages > 1 && (
             <div className="flex justify-center gap-2 py-4">
               {Array.from({ length: orderPagination.pages }, (_, i) => (
@@ -352,7 +383,16 @@ export default function AdminCustomerDetail() {
               </tbody>
             </table>
           </div>
-          {creditHistory.length === 0 && <div className="text-center py-10 text-gray-400">No credit transactions</div>}
+          {creditHistory.length === 0 && (
+            <EmptyState
+              variant="light"
+              compact
+              icon={<FiCreditCard className="w-6 h-6" />}
+              title="No credit transactions"
+              description="Khata credit charges and settlements for this customer will appear here."
+              action={{ label: 'Open Khata Control', to: '/admin/credit' }}
+            />
+          )}
           {creditPagination.pages > 1 && (
             <div className="flex justify-center gap-2 py-4">
               {Array.from({ length: creditPagination.pages }, (_, i) => (

@@ -1,5 +1,11 @@
 const crypto = require('crypto');
 const { searchProductImage } = require('./imageSearchService');
+const { getCircuitBreaker, CircuitOpenError } = require('../utils/circuitBreaker');
+
+const geminiOcrBreaker = getCircuitBreaker('gemini_bill_ocr', {
+  failureThreshold: 4,
+  resetTimeoutMs: 30000
+});
 
 const VALID_CATEGORIES = new Set([
   'rice_grains', 'dal_pulses', 'spices', 'oil_ghee', 'flour',
@@ -290,49 +296,51 @@ async function extractBillWithAI({ buffer, mimeType }) {
   const timeoutId = setTimeout(() => controller.abort(), 30000);
 
   try {
-    const response = await fetch(
-      'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent',
-      {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-goog-api-key': apiKey
-        },
-        signal: controller.signal,
-        body: JSON.stringify({
-          contents: [
-            {
-              role: 'user',
-              parts: [
-                { text: prompt },
-                {
-                  inlineData: {
-                    mimeType,
-                    data: buffer.toString('base64')
+    const json = await geminiOcrBreaker.execute(async () => {
+      const response = await fetch(
+        'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent',
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-goog-api-key': apiKey
+          },
+          signal: controller.signal,
+          body: JSON.stringify({
+            contents: [
+              {
+                role: 'user',
+                parts: [
+                  { text: prompt },
+                  {
+                    inlineData: {
+                      mimeType,
+                      data: buffer.toString('base64')
+                    }
                   }
-                }
-              ]
+                ]
+              }
+            ],
+            generationConfig: {
+              temperature: 0.1,
+              maxOutputTokens: 4096,
+              responseMimeType: 'application/json'
             }
-          ],
-          generationConfig: {
-            temperature: 0.1,
-            maxOutputTokens: 4096,
-            responseMimeType: 'application/json'
-          }
-        })
+          })
+        }
+      );
+
+      if (!response.ok) {
+        const errBody = await response.text();
+        const err = new Error(`AI OCR provider error (HTTP ${response.status}): ${errBody.slice(0, 200)}`);
+        err.status = response.status;
+        err.isHttpFailure = true;
+        throw err;
       }
-    );
 
-    if (!response.ok) {
-      const errBody = await response.text();
-      return {
-        ok: false,
-        provider: 'gemini-2.5-flash',
-        error: `AI OCR provider error (HTTP ${response.status}): ${errBody.slice(0, 200)}`
-      };
-    }
+      return response.json();
+    });
 
-    const json = await response.json();
     const rawText = json?.candidates?.[0]?.content?.parts?.[0]?.text || '';
     if (!rawText) {
       return {
@@ -356,10 +364,14 @@ async function extractBillWithAI({ buffer, mimeType }) {
       data: normalized
     };
   } catch (err) {
+    const isCircuitOpen = err instanceof CircuitOpenError;
+    const retryable = isCircuitOpen || !err.status || err.status >= 500 || err.status === 429;
     return {
       ok: false,
       provider: 'gemini-2.5-flash',
-      error: `Failed to parse AI bill OCR output: ${err.message}`
+      retryable,
+      circuitOpen: isCircuitOpen,
+      error: err.isHttpFailure ? err.message : `Failed to parse AI bill OCR output: ${err.message}`
     };
   } finally {
     clearTimeout(timeoutId);

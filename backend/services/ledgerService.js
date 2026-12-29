@@ -109,6 +109,64 @@ async function recomputeOrderPaymentStatus(order, session) {
   return nextStatus;
 }
 
+/**
+ * Batch-recompute paymentStatus for multiple orders using 3 queries total
+ * instead of 4 queries per order.
+ */
+async function recomputeOrdersPaymentStatus(orderIds, session) {
+  const uniqueIds = [];
+  const seen = new Set();
+  for (const id of orderIds || []) {
+    if (!id) continue;
+    const key = String(id);
+    if (!seen.has(key)) {
+      seen.add(key);
+      uniqueIds.push(toObjectId(id));
+    }
+  }
+  if (uniqueIds.length === 0) return;
+
+  const orderQuery = Order.find({ _id: { $in: uniqueIds } }).select('_id finalAmount paymentStatus');
+  if (session) orderQuery.session(session);
+  const orders = await orderQuery.lean();
+  if (orders.length === 0) return;
+
+  const paymentRows = await Payment.aggregate([
+    { $match: { order: { $in: uniqueIds }, paymentStatus: 'completed' } },
+    { $group: { _id: '$order', total: { $sum: '$amount' } } }
+  ], aggregateOptions(session));
+
+  const settlementRows = await Settlement.aggregate([
+    { $match: { status: 'completed', 'allocations.order': { $in: uniqueIds } } },
+    { $unwind: '$allocations' },
+    { $match: { 'allocations.order': { $in: uniqueIds } } },
+    { $group: { _id: '$allocations.order', total: { $sum: '$allocations.amount' } } }
+  ], aggregateOptions(session));
+
+  const paidByOrder = new Map(paymentRows.map((row) => [String(row._id), round2(row.total)]));
+  const settledByOrder = new Map(settlementRows.map((row) => [String(row._id), round2(row.total)]));
+
+  const bulkOps = [];
+  for (const order of orders) {
+    const key = String(order._id);
+    const total = round2((paidByOrder.get(key) || 0) + (settledByOrder.get(key) || 0));
+    const finalAmount = round2(order.finalAmount);
+    const nextStatus = total >= finalAmount - EPSILON ? 'paid' : total > EPSILON ? 'partial' : 'pending';
+    if (order.paymentStatus !== nextStatus) {
+      bulkOps.push({
+        updateOne: {
+          filter: { _id: order._id },
+          update: { $set: { paymentStatus: nextStatus } }
+        }
+      });
+    }
+  }
+
+  if (bulkOps.length > 0) {
+    await Order.bulkWrite(bulkOps, queryOptions(session));
+  }
+}
+
 module.exports = {
   EPSILON,
   round2,
@@ -117,5 +175,6 @@ module.exports = {
   getOrderOutstanding,
   getOpenOrderBalances,
   allocateToOrders,
-  recomputeOrderPaymentStatus
+  recomputeOrderPaymentStatus,
+  recomputeOrdersPaymentStatus
 };

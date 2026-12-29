@@ -698,5 +698,57 @@ html:not(.light):not(.theme-fresh):not(.theme-royal):not(.theme-warm) .mobile-bo
   .theme-choice-description { font-size: 0.66rem; }
 }
 
+/* Smooth subtle route/page transitions & theme-aware skeleton primitives */
+@keyframes gtPageEnter {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
 
+.gt-page-transition {
+  animation: gtPageEnter 200ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
 
+.gt-skeleton {
+  background: color-mix(in srgb, var(--theme-border) 55%, var(--theme-surface));
+  border-radius: 0.5rem;
+}
+
+/* Prevent horizontal overflow on small mobile devices */
+@media (max-width: 639px) {
+  .admin-main { padding: 0.85rem; }
+}
+
+/* Respect user reduced-motion preference across all animations, transforms, and transitions */
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto !important;
+  }
+
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+
+  .animate-fadeIn,
+  .animate-slideIn,
+  .animate-pulse-glow,
+  .animate-pulse,
+  .animate-spin,
+  .animate-spin-slow,
+  .gt-page-transition {
+    animation: none !important;
+  }
+
+  .hero-sec-btn:hover,
+  html.light .hero-sec-btn:hover,
+  .feature-card:hover,
+  html.light .feature-card:hover,
+  .theme-choice:hover,
+  .theme-picker-trigger:hover,
+  .mobile-bottom-nav-item:active,
+  html.light button.bg-mint-500:hover,
+  html.light a.bg-mint-500:hover {
+    transform: none !important;
+  }
+}
