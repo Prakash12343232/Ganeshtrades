@@ -12,9 +12,9 @@ on:
         required: false
         default: 'https://ganeshtrades1.onrender.com'
       otp_url:
-        description: 'OTP server base URL to verify'
+        description: 'OTP server base URL to verify (leave blank when using single-DB OTP)'
         required: false
-        default: 'https://ganeshtrades-otp-server.onrender.com'
+        default: ''
 
 jobs:
   verify-and-rollback:
@@ -43,6 +43,7 @@ jobs:
           --rollback-on-failure
 
       - name: Verify OTP Server Readiness (with Automated Rollback on Failure)
+        if: ${{ (github.event_name == 'workflow_dispatch' && inputs.otp_url != '') || vars.OTP_SERVER_URL != '' || secrets.RENDER_OTP_SERVICE_ID != '' }}
         env:
           RENDER_API_KEY: ${{ secrets.RENDER_API_KEY }}
           RENDER_SERVICE_ID: ${{ secrets.RENDER_OTP_SERVICE_ID }}
@@ -51,5 +52,5 @@ jobs:
           HEALTH_CHECK_INTERVAL_MS: '10000'
         run: >
           node scripts/deploy-health-check.js
-          --url "${{ github.event.inputs.otp_url || 'https://ganeshtrades-otp-server.onrender.com' }}"
+          --url "${{ github.event.inputs.otp_url || vars.OTP_SERVER_URL || 'https://ganeshtrades-otp-server.onrender.com' }}"
           --rollback-on-failure
