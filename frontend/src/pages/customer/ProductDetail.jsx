@@ -5,12 +5,14 @@ import { useCart } from '../../context/CartContext';
 import { useAuth } from '../../context/AuthContext';
 import toast from 'react-hot-toast';
 import { FiShoppingCart, FiMinus, FiPlus, FiStar, FiThumbsUp, FiCheckCircle, FiShield, FiTag } from 'react-icons/fi';
+import { FaWhatsapp } from 'react-icons/fa';
 import ProductImage from '../../components/common/ProductImage';
 import LooseOrderControl from '../../components/common/LooseOrderControl';
 import { DetailPageSkeleton } from '../../components/common/Skeleton';
 import EmptyState from '../../components/common/EmptyState';
 import { formatWeight, getDisplayRate, isWholesaleCustomer } from '../../utils/quantity';
 import { applySeo, DEFAULT_IMAGE, SITE_URL } from '../../utils/seo';
+import { buildWhatsAppUrl, buildProductWhatsAppMessage } from '../../utils/whatsapp';
 
 export default function ProductDetail() {
   const { id } = useParams();
@@ -19,6 +21,7 @@ export default function ProductDetail() {
   const [ratingDist, setRatingDist] = useState({ 5: 0, 4: 0, 3: 0, 2: 0, 1: 0 });
   const [selectedImage, setSelectedImage] = useState('');
   const [quantity, setQuantity] = useState(1);
+  const [looseGrams, setLooseGrams] = useState(null);
   const [loading, setLoading] = useState(true);
   const [reviewForm, setReviewForm] = useState({ rating: 5, comment: '' });
   const [submittingReview, setSubmittingReview] = useState(false);
@@ -333,7 +336,7 @@ export default function ProductDetail() {
             <div className="mt-8 space-y-4">
               {/* Quantity selector & Add to Cart */}
               {isLoose ? (
-                <LooseOrderControl product={product} large />
+                <LooseOrderControl product={product} large onWeightChange={setLooseGrams} />
               ) : (
                 <div className="flex flex-col sm:flex-row sm:items-center gap-3 sm:gap-4">
                   <div className="flex items-center justify-between sm:justify-start border border-navy-700 rounded-xl overflow-hidden bg-navy-950 w-full sm:w-auto">
@@ -352,6 +355,20 @@ export default function ProductDetail() {
                   </button>
                 </div>
               )}
+
+              <a
+                href={buildWhatsAppUrl(buildProductWhatsAppMessage(product, {
+                  quantity,
+                  grams: looseGrams ?? product.minOrderQtyGrams,
+                  user
+                }))}
+                target="_blank"
+                rel="noopener noreferrer"
+                id="whatsapp-product-btn"
+                className="w-full flex items-center justify-center gap-2 py-3 px-5 rounded-xl font-bold text-sm border border-emerald-500/40 bg-emerald-500/10 text-emerald-300 hover:bg-emerald-500/20 transition-all"
+              >
+                <FaWhatsapp className="w-5 h-5 shrink-0" /> Order on WhatsApp
+              </a>
 
               {/* Stock availability status */}
               <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400 pt-2 border-t border-navy-800">

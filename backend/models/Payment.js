@@ -27,9 +27,15 @@ const paymentSchema = new mongoose.Schema({
     default: 'pending'
   },
   transactionId: String,
+  gateway: {
+    type: String,
+    enum: ['cashfree', 'razorpay', 'simulated']
+  },
   gatewayOrderId: String,
   gatewayPaymentId: String,
   gatewaySignature: String,
+  paymentSessionId: String,
+  cfPaymentId: String,
   paymentMode: {
     type: String,
     enum: ['upi', 'debit_card', 'credit_card', 'net_banking', 'cash', 'credit', 'wallet'],

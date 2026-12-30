@@ -11,6 +11,7 @@ import PageTransition from '../components/common/PageTransition';
 import logoImg from '../assets/logo.png';
 import logoIcon from '../assets/logo-icon.png';
 import toast from 'react-hot-toast';
+import { buildWhatsAppUrl } from '../utils/whatsapp';
 
 export default function CustomerLayout() {
   const { user, logout } = useAuth();
@@ -276,7 +277,7 @@ export default function CustomerLayout() {
       </main>
 
       {/* WhatsApp Button */}
-      <a href="https://wa.me/918010412539?text=Hi%20Ganesh%20Trades!" target="_blank" rel="noopener noreferrer" aria-label="Chat on WhatsApp"
+      <a href={buildWhatsAppUrl('Hi Ganesh Trades!')} target="_blank" rel="noopener noreferrer" aria-label="Chat on WhatsApp"
         className="customer-whatsapp fixed bottom-6 right-6 w-14 h-14 bg-emerald-500 text-white rounded-full flex items-center justify-center shadow-2xl hover:bg-emerald-400 hover:scale-110 transition-all z-50 border border-mint-400/40 shadow-mint-500/20" id="whatsapp-button">
         <FaWhatsapp className="w-7 h-7" />
       </a>

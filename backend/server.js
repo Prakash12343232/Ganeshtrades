@@ -57,6 +57,7 @@ const supplierBillRoutes = require('./routes/supplierBills');
 const grahakRoutes = require('./routes/grahak');
 const jobsRoutes = require('./routes/jobs');
 const metricsRoutes = require('./routes/metrics');
+const contactRoutes = require('./routes/contact');
 const { createRateLimitStore } = require('./middleware/rateLimiters');
 const { getCacheStats, closeCache } = require('./utils/cache');
 const { getAllCircuitBreakerStates } = require('./utils/circuitBreaker');
@@ -127,7 +128,7 @@ app.use(cors({
   },
   credentials: true,
   methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-  allowedHeaders: ['Content-Type', 'Authorization', 'Idempotency-Key', 'X-Idempotency-Key'],
+  allowedHeaders: ['Content-Type', 'Authorization', 'Idempotency-Key', 'X-Idempotency-Key', 'X-Turnstile-Token'],
   exposedHeaders: ['Idempotency-Key', 'X-Idempotency-Replayed'],
   optionsSuccessStatus: 204
 }));
@@ -151,6 +152,15 @@ if (process.env.NODE_ENV !== 'test') {
   });
   app.use('/api/', limiter);
 }
+
+// Cashfree webhook MUST receive the untouched raw body before express.json() parses it
+app.post(
+  '/api/payments/cashfree/webhook',
+  requestObservabilityMiddleware,
+  requestTimeoutMiddleware(),
+  express.raw({ type: 'application/json', limit: '1mb' }),
+  paymentRoutes.cashfreeWebhookHandler
+);
 
 // Body parser
 app.use(express.json({ limit: '10mb' }));
@@ -215,6 +225,7 @@ app.use('/api/supplier-bills', supplierBillRoutes);
 app.use('/api/grahak', grahakRoutes);
 app.use('/api/jobs', jobsRoutes);
 app.use('/api/metrics', metricsRoutes);
+app.use('/api/contact', contactRoutes);
 
 // Liveness probe — returns 200 whenever the Node process event loop is responsive
 app.get('/api/health/live', (req, res) => {
@@ -296,6 +307,10 @@ app.get('/api/health', async (req, res) => {
 });
 
 // Root endpoint: serve frontend if built, or API status fallback
+const getPrimaryFrontendUrl = () => (
+  String(process.env.FRONTEND_URL || '').split(',')[0].trim() || 'https://ganeshtrades.vercel.app'
+);
+
 app.get('/', (req, res) => {
   if (fs.existsSync(frontendIndex)) {
     return res.sendFile(frontendIndex);
@@ -306,11 +321,11 @@ app.get('/', (req, res) => {
     environment: process.env.NODE_ENV || 'not set',
     version: '1.0.0',
     documentation: '/api/health',
-    frontend: 'https://ganeshtrades.vercel.app'
+    frontend: getPrimaryFrontendUrl()
   });
 });
 
-// Non-API routes fallback: Render is an API-only service (frontend hosted on Vercel)
+// Non-API routes fallback: Render is an API-only service (frontend hosted on Cloudflare Pages)
 const frontendIndex = path.resolve(__dirname, '../frontend', 'dist', 'index.html');
 app.get('*', (req, res, next) => {
   if (req.path.startsWith('/api') || req.path.startsWith('/uploads')) {
@@ -322,14 +337,14 @@ app.get('*', (req, res, next) => {
       if (err) {
         res.status(404).json({
           success: false,
-          message: 'Frontend asset unavailable. The web application is hosted at https://ganeshtrades.vercel.app'
+          message: `Frontend asset unavailable. The web application is hosted at ${getPrimaryFrontendUrl()}`
         });
       }
     });
   }
   res.status(404).json({
     success: false,
-    message: 'Route not found. Ganesh Trades backend is an API-only service; the web application is hosted at https://ganeshtrades.vercel.app'
+    message: `Route not found. Ganesh Trades backend is an API-only service; the web application is hosted at ${getPrimaryFrontendUrl()}`
   });
 });
 

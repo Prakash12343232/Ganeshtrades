@@ -3,6 +3,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { login } from '../../services/api';
 import GoogleSignInButton from '../../components/GoogleSignInButton';
+import TurnstileWidget from '../../components/common/TurnstileWidget';
 import toast from 'react-hot-toast';
 import { FiPhone, FiLock, FiEye, FiEyeOff } from 'react-icons/fi';
 
@@ -10,6 +11,10 @@ export default function Login() {
   const [form, setForm] = useState({ mobile: '', password: '' });
   const [showPass, setShowPass] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [turnstileToken, setTurnstileToken] = useState('');
+  const [resetSignal, setResetSignal] = useState(0);
+
+  const turnstileActive = Boolean((import.meta.env?.VITE_TURNSTILE_SITE_KEY || '').trim());
 
   const { loginUser } = useAuth();
   const navigate = useNavigate();
@@ -36,6 +41,10 @@ export default function Login() {
       toast.error('Please enter your password');
       return;
     }
+    if (turnstileActive && !turnstileToken) {
+      toast.error('Please complete the security check');
+      return;
+    }
 
     setLoading(true);
 
@@ -43,7 +52,8 @@ export default function Login() {
       const { data } = await login({
         mobile: form.mobile,
         password: form.password,
-        useOtp: false
+        useOtp: false,
+        ...(turnstileToken ? { turnstileToken } : {})
       });
       
       loginUser(data.user, data.token);
@@ -51,6 +61,7 @@ export default function Login() {
       navigate(routeForRole(data.user.role));
     } catch (err) {
       toast.error(err.response?.data?.message || 'Login failed');
+      setResetSignal((n) => n + 1);
     } finally { 
       setLoading(false); 
     }
@@ -134,6 +145,8 @@ export default function Login() {
                 </Link>
               </div>
             </div>
+
+            <TurnstileWidget onVerify={setTurnstileToken} resetSignal={resetSignal} />
 
             <button 
               type="submit" 

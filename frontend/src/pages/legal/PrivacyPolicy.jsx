@@ -64,7 +64,7 @@ export default function PrivacyPolicy() {
             'Our delivery staff and delivery partners, to deliver your order.',
             'Our SMS/OTP provider, to send login and verification codes.',
             'Google, when you choose Google sign-in (Google processes this under its own privacy policy).',
-            'Our hosting and infrastructure providers (Render for the backend and Vercel for the website), who store data on our behalf.',
+            'Our hosting and security infrastructure providers (Render for the backend, Cloudflare Pages for the website, Cloudflare Turnstile for spam protection, and Resend for order notification emails).',
             'Government authorities or courts, when required by law or to protect our legal rights.'
           ]}
         />
@@ -82,9 +82,10 @@ export default function PrivacyPolicy() {
           ]}
         />
         <p>
-          We do not use advertising, tracking or third-party analytics cookies. You can clear these items
-          from your browser settings, but some features (such as staying signed in or your cart) may stop
-          working.
+          We do not use advertising or third-party tracking cookies. Basic, privacy-first page traffic counts
+          use cookie-free Cloudflare Web Analytics without tracking individuals across sites. You can clear
+          cookies and browser storage from your browser settings, but some features (such as staying signed in
+          or your cart) may stop working.
         </p>
       </LegalSection>
 

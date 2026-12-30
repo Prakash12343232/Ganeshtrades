@@ -1,4 +1,4 @@
-export const SITE_URL = 'https://ganeshtrades.vercel.app';
+export const SITE_URL = (import.meta.env?.VITE_SITE_URL || 'https://ganeshtrades.pages.dev').replace(/\/+$/, '');
 export const SITE_NAME = 'Ganesh Trades';
 export const DEFAULT_IMAGE = `${SITE_URL}/logo.png`;
 export const INDEX_ROBOTS = 'index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1';

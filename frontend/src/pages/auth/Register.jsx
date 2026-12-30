@@ -3,6 +3,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { register, checkServiceability, sendOtp, verifyOtp } from '../../services/api';
 import GoogleSignInButton from '../../components/GoogleSignInButton';
+import TurnstileWidget from '../../components/common/TurnstileWidget';
 import toast from 'react-hot-toast';
 import { FiUser, FiPhone, FiMail, FiLock, FiMapPin, FiCrosshair, FiCheckCircle, FiXCircle, FiKey } from 'react-icons/fi';
 
@@ -15,6 +16,10 @@ export default function Register() {
   const [otpSent, setOtpSent] = useState(false);
   const [countdown, setCountdown] = useState(0);
   const [agreed, setAgreed] = useState(false);
+  const [turnstileToken, setTurnstileToken] = useState('');
+  const [resetSignal, setResetSignal] = useState(0);
+
+  const turnstileActive = Boolean((import.meta.env?.VITE_TURNSTILE_SITE_KEY || '').trim());
 
   const { loginUser } = useAuth();
   const navigate = useNavigate();
@@ -38,14 +43,24 @@ export default function Register() {
       toast.error('Please enter a valid 10-digit mobile number');
       return;
     }
+    if (turnstileActive && !turnstileToken) {
+      toast.error('Please complete the security verification check');
+      return;
+    }
     setLoading(true);
     try {
-      await sendOtp({ mobile: form.mobile, purpose: 'register' });
+      await sendOtp({
+        mobile: form.mobile,
+        purpose: 'register',
+        ...(turnstileToken ? { turnstileToken } : {})
+      });
       setOtpSent(true);
       setCountdown(60);
+      setResetSignal((n) => n + 1);
       toast.success('OTP sent to your mobile number');
     } catch (err) {
       toast.error(err.response?.data?.message || 'Failed to send OTP');
+      setResetSignal((n) => n + 1);
     } finally {
       setLoading(false);
     }
@@ -333,6 +348,8 @@ export default function Register() {
               <Link to="/privacy-policy" className="text-mint-400 font-semibold hover:underline">Privacy Policy</Link>.
             </span>
           </label>
+
+          {!otpSent && <TurnstileWidget onVerify={setTurnstileToken} resetSignal={resetSignal} />}
 
           <button type="submit" disabled={loading || isOutOfRange}
             className={`w-full py-3.5 rounded-xl font-extrabold transition-all shadow-lg text-sm mt-4 disabled:opacity-50 flex justify-center items-center gap-2 ${

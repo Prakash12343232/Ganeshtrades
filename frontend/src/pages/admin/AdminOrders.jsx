@@ -135,8 +135,8 @@ export default function AdminOrders() {
   const openPayModal = (order) => {
     setPayModal(order);
     setPayAmount(String(order.outstandingAmount ?? order.finalAmount));
-    setPayMethod('cash');
-    setPayNotes('');
+    setPayMethod(order.paymentMethod === 'upi' ? 'upi' : order.paymentMethod === 'bank_transfer' ? 'bank_transfer' : 'cash');
+    setPayNotes(order.upiReference ? `Bank verified UPI UTR: ${order.upiReference}` : '');
   };
 
   const handleRecordPayment = async () => {
@@ -277,6 +277,11 @@ export default function AdminOrders() {
                     <td className="py-3 px-4">
                       <p className="font-semibold text-primary-600">₹{order.finalAmount}</p>
                       <p className={`capitalize text-[10px] font-medium mt-0.5 ${order.paymentStatus === 'paid' ? 'text-green-600' : 'text-orange-500'}`}>{order.paymentMethod} • {order.paymentStatus}</p>
+                      {order.upiReference && (
+                        <p className="text-[10px] font-mono text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded inline-block mt-0.5">
+                          UTR: {order.upiReference}
+                        </p>
+                      )}
                     </td>
                     <td className="py-3 px-4"><span className={`px-2 py-1 rounded-full text-[11px] font-medium capitalize ${STATUS_COLORS[order.orderStatus]}`}>{order.orderStatus?.replace(/_/g, ' ')}</span></td>
                     <td className="py-3 px-4 text-xs text-gray-500">{new Date(order.createdAt).toLocaleDateString('en-IN')}</td>
@@ -304,7 +309,13 @@ export default function AdminOrders() {
                           <button onClick={() => openRescheduleModal(order)} className="p-1.5 bg-gray-100 text-gray-600 rounded hover:bg-gray-200" title="Reschedule"><FiEdit3 className="w-4 h-4" /></button>
                         )}
                         {order.paymentStatus !== 'paid' && order.orderStatus !== 'cancelled' && (
-                          <button onClick={() => openPayModal(order)} className="p-1.5 bg-green-50 text-green-600 rounded hover:bg-green-100" title="Record Payment"><FiDollarSign className="w-4 h-4" /></button>
+                          <button
+                            onClick={() => openPayModal(order)}
+                            className="p-1.5 bg-green-50 text-green-600 rounded hover:bg-green-100"
+                            title={order.paymentMethod === 'upi' ? 'Confirm Bank Payment' : 'Record Payment'}
+                          >
+                            <FiDollarSign className="w-4 h-4" />
+                          </button>
                         )}
                         {!['delivered', 'cancelled'].includes(order.orderStatus) && (
                           <button onClick={() => handleCancelOrder(order)} className="p-1.5 bg-red-50 text-red-600 rounded hover:bg-red-100" title="Cancel Order"><FiX className="w-4 h-4" /></button>
@@ -372,12 +383,18 @@ export default function AdminOrders() {
         <div className="fixed inset-0 bg-black/50 backdrop-blur-sm flex items-center justify-center z-50 p-4">
           <div className="bg-white rounded-2xl w-full max-w-md overflow-hidden shadow-2xl animate-fadeIn">
             <div className="p-4 border-b border-gray-100 flex justify-between items-center bg-gray-50">
-              <h2 className="font-bold text-gray-800 flex items-center gap-2"><FiDollarSign className="text-green-500" /> Record Payment for Order #{payModal.orderNumber}</h2>
+              <h2 className="font-bold text-gray-800 flex items-center gap-2">
+                <FiDollarSign className="text-green-500" />{' '}
+                {payModal.paymentMethod === 'upi' ? 'Confirm Bank Payment' : 'Record Payment'} for Order #{payModal.orderNumber}
+              </h2>
               <button onClick={() => setPayModal(null)} className="text-gray-400 hover:text-gray-600"><FiX className="w-5 h-5" /></button>
             </div>
             <div className="p-6 space-y-4">
               <div className="bg-green-50 border border-green-100 rounded-xl p-3 text-sm text-green-800">
                 Customer: <span className="font-semibold">{payModal.user?.name}</span>{payModal.user?.mobile ? ` (${payModal.user.mobile})` : ''} — Order total: <span className="font-semibold">₹{payModal.finalAmount}</span>
+                {payModal.upiReference ? (
+                  <> · Shared UTR: <span className="font-mono font-semibold">{payModal.upiReference}</span></>
+                ) : null}
                 {((payModal.outstandingAmount ?? payModal.finalAmount) < payModal.finalAmount) && (
                   <> · Already paid: <span className="font-semibold">₹{payModal.paidAmount || 0}</span> · Outstanding: <span className="font-semibold">₹{payModal.outstandingAmount}</span></>
                 )}
@@ -405,7 +422,7 @@ export default function AdminOrders() {
             </div>
             <div className="p-4 border-t border-gray-100 flex gap-3 bg-gray-50">
               <button onClick={handleRecordPayment} disabled={recording} className="flex-1 py-2.5 bg-green-600 text-white rounded-xl font-semibold hover:bg-green-700 disabled:opacity-50 transition-colors">
-                {recording ? 'Recording...' : 'Record Payment'}
+                {recording ? 'Confirming...' : payModal.paymentMethod === 'upi' ? 'Confirm Bank Payment' : 'Record Payment'}
               </button>
               <button onClick={() => setPayModal(null)} className="px-6 py-2.5 bg-white border border-gray-200 text-gray-700 rounded-xl font-medium hover:bg-gray-50 transition-colors">
                 Cancel

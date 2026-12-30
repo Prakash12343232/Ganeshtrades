@@ -12,7 +12,9 @@ vi.mock('../../services/api', () => ({
   downloadInvoice: vi.fn(),
   rescheduleOrder: vi.fn(),
   createPaymentOrder: vi.fn(),
-  verifyPayment: vi.fn()
+  verifyPayment: vi.fn(),
+  getSettings: vi.fn(),
+  submitUpiReference: vi.fn()
 }));
 
 vi.mock('react-hot-toast', () => ({
@@ -20,7 +22,7 @@ vi.mock('react-hot-toast', () => ({
   default: { success: vi.fn(), error: vi.fn() }
 }));
 
-const { getOrder, createPaymentOrder, verifyPayment } = await import('../../services/api');
+const { getOrder, createPaymentOrder, verifyPayment, getSettings, submitUpiReference } = await import('../../services/api');
 const { default: OrderDetail } = await import('./OrderDetail.jsx');
 
 const baseOrder = {
@@ -49,14 +51,34 @@ async function renderOrder(overrides = {}) {
   return utils;
 }
 
-describe('OrderDetail Online Payment Resume', () => {
+describe('OrderDetail Online Payment Resume & Manual UPI QR/ID', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    getSettings.mockResolvedValue({ data: { data: { isCashfreeEnabled: true, upiId: 'ganeshtrades@okicici', upiMerchantName: 'Ganesh Trades' } } });
   });
 
-  it('shows the Resume Payment surface for an unpaid online-method order', async () => {
+  it('shows UPI QR & UPI ID card (pending bank confirm) when Cashfree is OFF', async () => {
+    getSettings.mockResolvedValue({ data: { data: { isCashfreeEnabled: false, upiId: 'ganeshtrades@okicici', upiMerchantName: 'Ganesh Trades' } } });
+    submitUpiReference.mockResolvedValue({ data: { data: { ...baseOrder, upiReference: '432198765432', paymentStatus: 'pending' } } });
+
     await renderOrder();
-    expect(screen.getByText('💳 Payment Required')).toBeInTheDocument();
+
+    expect(await screen.findByText(/Pay via UPI QR \/ UPI ID/)).toBeInTheDocument();
+    expect(screen.getByTestId('merchant-upi-id')).toHaveTextContent('ganeshtrades@okicici');
+    expect(screen.getByText(/Pending Verification/)).toBeInTheDocument();
+    expect(screen.queryByText('💳 Payment Required')).not.toBeInTheDocument();
+
+    fireEvent.change(screen.getByPlaceholderText('e.g. 432198765432'), { target: { value: '432198765432' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Submit UTR' }));
+
+    await waitFor(() => {
+      expect(submitUpiReference).toHaveBeenCalledWith('o1', { upiReference: '432198765432' });
+    });
+  });
+
+  it('shows the Resume Payment surface for an unpaid online-method order when Cashfree is ON', async () => {
+    await renderOrder();
+    expect(await screen.findByText('💳 Payment Required')).toBeInTheDocument();
     expect(screen.getByText(/Pay Now ₹200.00/)).toBeInTheDocument();
     expect(screen.getByText('UPI')).toBeInTheDocument();
   });
@@ -73,6 +95,7 @@ describe('OrderDetail Online Payment Resume', () => {
 
   it('resumes the aborted gateway payment: Pay Now → authorize → order reloaded as paid', async () => {
     await renderOrder();
+    await screen.findByText('💳 Payment Required');
     createPaymentOrder.mockResolvedValue({
       data: { data: { gatewayOrderId: 'order_resume_1', paymentId: 'p1', amount: 200 } }
     });
@@ -99,5 +122,18 @@ describe('OrderDetail Online Payment Resume', () => {
     });
     expect(toast.success).toHaveBeenCalledWith('💳 Payment successful! Order confirmed.');
     expect(screen.queryByText('Ganesh Trades Gateway')).not.toBeInTheDocument();
+  });
+
+  it('verifies payment automatically when redirected back to return_url with ?order_id=...', async () => {
+    window.history.replaceState({}, '', '/orders/o1?order_id=gt_return_123');
+    verifyPayment.mockResolvedValueOnce({ data: { success: true, status: 'PAID' } });
+
+    await renderOrder();
+
+    await waitFor(() => {
+      expect(verifyPayment).toHaveBeenCalledWith({ gatewayOrderId: 'gt_return_123' });
+    });
+    expect(window.location.search).toBe('');
+    expect(toast.success).toHaveBeenCalledWith('💳 Payment successful! Order confirmed.');
   });
 });

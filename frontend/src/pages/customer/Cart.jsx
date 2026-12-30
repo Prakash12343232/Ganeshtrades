@@ -1,16 +1,18 @@
 import { useNavigate, Link } from 'react-router-dom';
 import { useCart } from '../../context/CartContext';
-import { createOrder, checkServiceability, createPaymentOrder } from '../../services/api';
+import { createOrder, checkServiceability, createPaymentOrder, getSettings } from '../../services/api';
 import { useAuth } from '../../context/AuthContext';
 import toast from 'react-hot-toast';
 import { useState, useEffect, useMemo, useCallback } from 'react';
 import { FiTrash2, FiMinus, FiPlus, FiAlertTriangle, FiCheckCircle, FiClock, FiCalendar, FiZap, FiCreditCard, FiSmartphone, FiGlobe, FiLock } from 'react-icons/fi';
+import { FaWhatsapp } from 'react-icons/fa';
 import ProductImage from '../../components/common/ProductImage';
 import PaymentGatewayModal from '../../components/common/PaymentGatewayModal';
 import EmptyState from '../../components/common/EmptyState';
 import { SLOT_ICON_MAP, getAvailableSlots } from '../../utils/timeSlots';
 import { useTimeSlots } from '../../utils/useTimeSlots';
 import { calculateLoosePrice, formatWeight } from '../../utils/quantity';
+import { buildWhatsAppUrl, buildCartWhatsAppMessage } from '../../utils/whatsapp';
 
 function LooseQuantityEditor({ item, onChange }) {
   const [value, setValue] = useState(String(item.quantityGrams));
@@ -53,12 +55,13 @@ export default function Cart() {
   const { user } = useAuth();
   const navigate = useNavigate();
   const [loading, setLoading] = useState(false);
-  const [paymentMethod, setPaymentMethod] = useState('online'); // 'online', 'cash', 'credit'
+  const [paymentMethod, setPaymentMethod] = useState('upi_manual'); // 'upi_manual', 'cash', 'credit', 'online'
   const [onlineMode, setOnlineMode] = useState('upi'); // 'upi', 'debit_card', 'credit_card', 'net_banking'
+  const [storeSettings, setStoreSettings] = useState({ isCashfreeEnabled: false, upiId: '', upiMerchantName: 'Ganesh Trades' });
   const [notes, setNotes] = useState('');
   const [serviceInfo, setServiceInfo] = useState(null);
 
-  // Online Payment Simulation Modal
+  // Online Payment Gateway Modal (when Cashfree toggle is ON)
   const [showPaymentModal, setShowPaymentModal] = useState(false);
   const [pendingOrderDetails, setPendingOrderDetails] = useState(null);
 
@@ -66,6 +69,27 @@ export default function Cart() {
   const [deliveryType, setDeliveryType] = useState('instant');
   const [scheduledDate, setScheduledDate] = useState('');
   const [timeSlot, setTimeSlot] = useState('');
+
+  useEffect(() => {
+    if (typeof getSettings !== 'function') return;
+    let active = true;
+    getSettings()
+      .then((res) => {
+        if (!active) return;
+        const data = res?.data?.data;
+        if (data) {
+          setStoreSettings(data);
+        }
+      })
+      .catch(() => {});
+    return () => { active = false; };
+  }, []);
+
+  useEffect(() => {
+    if (!storeSettings?.isCashfreeEnabled && paymentMethod === 'online') {
+      setPaymentMethod('upi_manual');
+    }
+  }, [storeSettings?.isCashfreeEnabled, paymentMethod]);
 
   const verifyServiceability = useCallback(async () => {
     if (!user?.address?.lat || !user?.address?.lng) {
@@ -104,7 +128,7 @@ export default function Cart() {
 
   useEffect(() => {
     if (user?.khataLocked && paymentMethod === 'credit') {
-      setPaymentMethod('online');
+      setPaymentMethod('upi_manual');
     }
   }, [user?.khataLocked, paymentMethod]);
 
@@ -128,7 +152,9 @@ export default function Cart() {
     try {
       const backendPaymentMethod = paymentMethod === 'online'
         ? (onlineMode === 'upi' ? 'upi' : onlineMode === 'net_banking' ? 'bank_transfer' : 'card')
-        : paymentMethod;
+        : paymentMethod === 'upi_manual'
+          ? 'upi'
+          : paymentMethod;
 
       const orderData = {
         items: items.map(i => i.isLoose
@@ -148,11 +174,14 @@ export default function Cart() {
       // place a duplicate order.
       clearCart();
 
-      // If online payment chosen, trigger gateway modal simulation
-      if (paymentMethod === 'online') {
+      // If Cashfree online gateway is enabled and chosen, launch gateway modal
+      if (paymentMethod === 'online' && storeSettings?.isCashfreeEnabled) {
         const payRes = await createPaymentOrder({ orderId: createdOrder._id, paymentMode: onlineMode });
         setPendingOrderDetails({ order: createdOrder, gatewayData: payRes.data.data });
         setShowPaymentModal(true);
+      } else if (paymentMethod === 'upi_manual') {
+        toast.success('Order placed! Scan the UPI QR or pay to UPI ID to finish.');
+        navigate(`/orders/${createdOrder._id}`);
       } else {
         toast.success(deliveryType === 'scheduled' ? '📅 Order scheduled successfully!' : 'Order placed successfully!');
         navigate(`/orders/${createdOrder._id}`);
@@ -353,50 +382,77 @@ export default function Cart() {
             <h2 className="text-lg font-bold text-slate-900 dark:text-white border-b border-slate-200 dark:border-navy-800 pb-2">Payment Method</h2>
 
             <div className="space-y-2.5">
-              {/* Online Payment Option */}
+              {/* UPI QR / UPI ID (Pending until bank confirm) */}
               <label className={`flex items-start gap-3 p-3.5 rounded-xl border-2 cursor-pointer transition-all ${
-                paymentMethod === 'online'
+                paymentMethod === 'upi_manual'
                   ? 'border-mint-500 dark:border-mint-400 bg-mint-50/80 dark:bg-mint-500/10 shadow-sm ring-1 ring-mint-500/20 dark:ring-transparent'
                   : 'border-slate-200 dark:border-navy-800 bg-slate-50/70 dark:bg-navy-950 hover:bg-slate-100 dark:hover:bg-navy-850 hover:border-slate-300 dark:hover:border-navy-700'
               }`}>
-                <input type="radio" name="payment" value="online" checked={paymentMethod === 'online'} onChange={() => setPaymentMethod('online')} className="mt-1 text-mint-600 focus:ring-mint-500 h-4 w-4" />
+                <input type="radio" name="payment" value="upi_manual" checked={paymentMethod === 'upi_manual'} onChange={() => setPaymentMethod('upi_manual')} className="mt-1 text-mint-600 focus:ring-mint-500 h-4 w-4" />
                 <div className="flex-1">
                   <span className={`text-sm font-bold flex items-center gap-1.5 ${
-                    paymentMethod === 'online' ? 'text-slate-900 dark:text-white' : 'text-slate-800 dark:text-slate-200'
+                    paymentMethod === 'upi_manual' ? 'text-slate-900 dark:text-white' : 'text-slate-800 dark:text-slate-200'
                   }`}>
-                    <FiLock className={paymentMethod === 'online' ? 'text-mint-600 dark:text-mint-400' : 'text-slate-500 dark:text-slate-400'} /> Online Payment Gateway
+                    <FiSmartphone className={paymentMethod === 'upi_manual' ? 'text-mint-600 dark:text-mint-400' : 'text-slate-500 dark:text-slate-400'} /> UPI QR / UPI ID
                   </span>
                   <p className={`text-xs mt-0.5 ${
-                    paymentMethod === 'online' ? 'text-slate-700 dark:text-slate-300 font-medium' : 'text-slate-500 dark:text-slate-400'
-                  }`}>Instant confirmation via UPI, Card, Net Banking</p>
-
-                  {/* Sub-modes for Online */}
-                  {paymentMethod === 'online' && (
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 mt-3 pt-3 border-t border-mint-200/60 dark:border-navy-800 animate-fadeIn">
-                      {[
-                        { id: 'upi', label: 'UPI / GPay / PhonePe', icon: <FiSmartphone /> },
-                        { id: 'debit_card', label: 'Debit Card', icon: <FiCreditCard /> },
-                        { id: 'credit_card', label: 'Credit Card', icon: <FiCreditCard /> },
-                        { id: 'net_banking', label: 'Net Banking', icon: <FiGlobe /> },
-                      ].map(mode => (
-                        <button
-                          key={mode.id}
-                          type="button"
-                          onClick={() => setOnlineMode(mode.id)}
-                          className={`p-2.5 rounded-lg border text-xs font-semibold flex items-center gap-2 transition-all cursor-pointer ${
-                            onlineMode === mode.id
-                              ? 'bg-mint-500 text-white border-mint-500 font-bold shadow-sm ring-1 ring-mint-600/30'
-                              : 'bg-white dark:bg-navy-900 text-slate-800 dark:text-slate-200 border-slate-200 dark:border-navy-800 hover:border-mint-500/40 hover:bg-slate-50 dark:hover:bg-navy-800'
-                          }`}
-                        >
-                          <span className={onlineMode === mode.id ? 'text-current' : 'text-mint-600 dark:text-mint-400'}>{mode.icon}</span>
-                          <span>{mode.label}</span>
-                        </button>
-                      ))}
-                    </div>
+                    paymentMethod === 'upi_manual' ? 'text-slate-700 dark:text-slate-300 font-medium' : 'text-slate-500 dark:text-slate-400'
+                  }`}>
+                    Scan QR or pay via GPay, PhonePe, Paytm. Order stays pending until owner confirms in bank.
+                  </p>
+                  {paymentMethod === 'upi_manual' && storeSettings?.upiId && (
+                    <p className="text-[11px] font-mono text-mint-700 dark:text-mint-300 mt-1.5">
+                      UPI ID: <span className="font-bold">{storeSettings.upiId}</span> (QR shown after placing order)
+                    </p>
                   )}
                 </div>
               </label>
+
+              {/* Cashfree Online Payment Gateway (shown only when toggle is ON) */}
+              {storeSettings?.isCashfreeEnabled && (
+                <label className={`flex items-start gap-3 p-3.5 rounded-xl border-2 cursor-pointer transition-all ${
+                  paymentMethod === 'online'
+                    ? 'border-mint-500 dark:border-mint-400 bg-mint-50/80 dark:bg-mint-500/10 shadow-sm ring-1 ring-mint-500/20 dark:ring-transparent'
+                    : 'border-slate-200 dark:border-navy-800 bg-slate-50/70 dark:bg-navy-950 hover:bg-slate-100 dark:hover:bg-navy-850 hover:border-slate-300 dark:hover:border-navy-700'
+                }`}>
+                  <input type="radio" name="payment" value="online" checked={paymentMethod === 'online'} onChange={() => setPaymentMethod('online')} className="mt-1 text-mint-600 focus:ring-mint-500 h-4 w-4" />
+                  <div className="flex-1">
+                    <span className={`text-sm font-bold flex items-center gap-1.5 ${
+                      paymentMethod === 'online' ? 'text-slate-900 dark:text-white' : 'text-slate-800 dark:text-slate-200'
+                    }`}>
+                      <FiLock className={paymentMethod === 'online' ? 'text-mint-600 dark:text-mint-400' : 'text-slate-500 dark:text-slate-400'} /> Online Payment Gateway
+                    </span>
+                    <p className={`text-xs mt-0.5 ${
+                      paymentMethod === 'online' ? 'text-slate-700 dark:text-slate-300 font-medium' : 'text-slate-500 dark:text-slate-400'
+                    }`}>Instant confirmation via UPI, Card, Net Banking</p>
+
+                    {paymentMethod === 'online' && (
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 mt-3 pt-3 border-t border-mint-200/60 dark:border-navy-800 animate-fadeIn">
+                        {[
+                          { id: 'upi', label: 'UPI / GPay / PhonePe', icon: <FiSmartphone /> },
+                          { id: 'debit_card', label: 'Debit Card', icon: <FiCreditCard /> },
+                          { id: 'credit_card', label: 'Credit Card', icon: <FiCreditCard /> },
+                          { id: 'net_banking', label: 'Net Banking', icon: <FiGlobe /> },
+                        ].map(mode => (
+                          <button
+                            key={mode.id}
+                            type="button"
+                            onClick={() => setOnlineMode(mode.id)}
+                            className={`p-2.5 rounded-lg border text-xs font-semibold flex items-center gap-2 transition-all cursor-pointer ${
+                              onlineMode === mode.id
+                                ? 'bg-mint-500 text-white border-mint-500 font-bold shadow-sm ring-1 ring-mint-600/30'
+                                : 'bg-white dark:bg-navy-900 text-slate-800 dark:text-slate-200 border-slate-200 dark:border-navy-800 hover:border-mint-500/40 hover:bg-slate-50 dark:hover:bg-navy-800'
+                            }`}
+                          >
+                            <span className={onlineMode === mode.id ? 'text-current' : 'text-mint-600 dark:text-mint-400'}>{mode.icon}</span>
+                            <span>{mode.label}</span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </label>
+              )}
 
               {/* Cash on Delivery */}
               <label className={`flex items-start gap-3 p-3.5 rounded-xl border-2 cursor-pointer transition-all ${
@@ -510,6 +566,24 @@ export default function Cart() {
                         ? `Pay ₹${totalAmount.toFixed(2)} Online`
                         : 'Place Order'}
             </button>
+
+            <a
+              href={buildWhatsAppUrl(buildCartWhatsAppMessage({
+                items,
+                totalAmount,
+                deliveryType,
+                scheduledDate,
+                timeSlot,
+                notes,
+                user
+              }))}
+              target="_blank"
+              rel="noopener noreferrer"
+              id="whatsapp-cart-btn"
+              className="w-full py-3 rounded-xl font-bold text-sm transition-all flex items-center justify-center gap-2 border border-emerald-500/50 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/20"
+            >
+              <FaWhatsapp className="w-4 h-4 shrink-0" /> Order on WhatsApp
+            </a>
 
             <p className="text-[11px] text-center text-slate-500 dark:text-slate-400 leading-relaxed">
               By placing this order you agree to our{' '}

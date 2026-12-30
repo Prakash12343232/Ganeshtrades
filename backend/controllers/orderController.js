@@ -26,6 +26,10 @@ const {
   getOrderPaidTotal,
   getOrderSettledTotal
 } = require('../services/ledgerService');
+const {
+  sendNewOrderAlert,
+  sendUpiReferenceAlert
+} = require('../services/emailService');
 
 const TIME_SLOTS = Order.TIME_SLOTS;
 
@@ -451,6 +455,7 @@ exports.createOrder = async (req, res) => {
     await invalidateCache('products', 'dashboard');
 
     await createAuditLog(req.user._id, 'order_create', 'order', order._id, { orderNumber: order.orderNumber, distance: serviceCheck.distance, deliveryType: deliveryType || 'instant' }, req);
+    await sendNewOrderAlert({ order, customer: req.user }).catch(() => {});
 
     res.status(201).json({ success: true, message: deliveryType === 'scheduled' ? 'Order scheduled successfully' : 'Order placed', data: order });
   } catch (error) {
@@ -824,6 +829,62 @@ exports.cancelOrder = async (req, res) => {
     res.json({ success: true, message: 'Order cancelled', data: order });
   } catch (error) {
     console.error('❌ orderController error:', error);
+    res.status(error.status || 400).json({ success: false, message: clientErrorMessage(error) });
+  }
+};
+
+exports.submitUpiReference = async (req, res) => {
+  try {
+    const orderId = parseObjectId(req.params.id, 'orderId');
+    const rawRef = typeof req.body.upiReference === 'string' ? req.body.upiReference.trim() : '';
+    if (!/^[a-zA-Z0-9._-]{6,35}$/.test(rawRef)) {
+      return res.status(400).json({
+        success: false,
+        message: 'Enter a valid UPI Transaction / UTR Reference (6-35 letters/digits).'
+      });
+    }
+
+    const order = await Order.findById(orderId);
+    if (!order) return res.status(404).json({ success: false, message: 'Order not found' });
+
+    if (!['admin', 'manager'].includes(req.user.role) && order.user.toString() !== req.user._id.toString()) {
+      return res.status(403).json({ success: false, message: 'Not authorized' });
+    }
+    if (order.orderStatus === 'cancelled') {
+      return res.status(400).json({ success: false, message: 'Cannot submit payment reference for a cancelled order' });
+    }
+    if (order.paymentStatus === 'paid') {
+      return res.status(400).json({ success: false, message: 'Order payment is already confirmed' });
+    }
+
+    order.upiReference = rawRef;
+    order.upiReferenceSubmittedAt = new Date();
+    order.statusHistory.push({
+      status: order.orderStatus,
+      note: `Customer submitted UPI Ref/UTR: ${rawRef} (awaiting bank confirmation)`
+    });
+    await order.save();
+
+    await Notification.create({
+      title: '🔔 UPI Reference Submitted',
+      message: `Order #${order.orderNumber} (₹${order.finalAmount}) — Customer shared UTR: ${rawRef}. Please check your bank and confirm payment.`,
+      type: 'payment',
+      recipientRole: 'admin',
+      link: '/admin/orders',
+      priority: 'high',
+      metadata: { orderId: order._id, upiReference: rawRef }
+    }).catch(() => {});
+
+    await invalidateCache('dashboard');
+    await sendUpiReferenceAlert({ order, customer: req.user, upiReference: rawRef }).catch(() => {});
+
+    res.json({
+      success: true,
+      message: 'UPI reference saved. Your payment stays pending until the store confirms receipt in bank.',
+      data: order
+    });
+  } catch (error) {
+    console.error('❌ orderController submitUpiReference error:', error);
     res.status(error.status || 400).json({ success: false, message: clientErrorMessage(error) });
   }
 };

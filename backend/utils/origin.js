@@ -15,7 +15,10 @@ const normalizeOrigin = (value) => {
 };
 
 const getAllowedOrigins = () => {
-  const allowed = ['https://ganeshtrades.vercel.app'];
+  const allowed = [
+    'https://ganeshtrades.pages.dev',
+    'https://ganeshtrades.vercel.app'
+  ];
 
   const appendList = (raw, formatHostOnly = false) => {
     if (!raw) return;
@@ -33,6 +36,7 @@ const getAllowedOrigins = () => {
   };
 
   appendList(process.env.FRONTEND_URL);
+  appendList(process.env.CF_PAGES_URL, true);
   appendList(process.env.RENDER_EXTERNAL_URL);
   appendList(process.env.VERCEL_URL, true);
   appendList(process.env.CORS_EXTRA_ORIGINS);
@@ -59,6 +63,14 @@ const isOriginAllowed = (origin) => {
   if (!url) return false;
 
   if (getAllowedOrigins().includes(url.origin)) {
+    return true;
+  }
+
+  // Allow Cloudflare Pages branch preview URLs for ganeshtrades
+  if (
+    url.protocol === 'https:' &&
+    (url.hostname === 'ganeshtrades.pages.dev' || url.hostname.endsWith('.ganeshtrades.pages.dev'))
+  ) {
     return true;
   }
 

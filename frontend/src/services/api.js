@@ -202,6 +202,7 @@ export const getOrder = (id) => API.get(`/orders/${id}`);
 export const updateOrderStatus = (id, data) => API.put(`/orders/${id}/status`, data);
 export const cancelOrder = (id, data) => API.put(`/orders/${id}/cancel`, data);
 export const rescheduleOrder = (id, data) => API.put(`/orders/${id}/reschedule`, data);
+export const submitUpiReference = (id, data) => API.post(`/orders/${id}/upi-reference`, data);
 export const downloadInvoice = (id) => API.get(`/orders/${id}/invoice`, { responseType: 'blob' });
 export const getTimeSlots = () => API.get('/orders/time-slots');
 export const getUpcomingScheduled = () => API.get('/orders/scheduled/upcoming');
@@ -375,5 +376,8 @@ export const getJob = (id) => API.get(`/jobs/${id}`);
 export const enqueueJob = (data) => API.post('/jobs', data);
 export const retryJob = (id, params) => API.post(`/jobs/${id}/retry`, null, { params });
 export const getLatencyMetrics = () => API.get('/metrics/latency');
+
+// Public Contact / Enquiry
+export const submitContactEnquiry = (data) => API.post('/contact', data);
 
 export default API;

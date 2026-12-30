@@ -114,6 +114,12 @@ const orderSchema = new mongoose.Schema({
   deliveryDate: Date,
   deliveredAt: Date,
   notes: String,
+  upiReference: {
+    type: String,
+    trim: true,
+    maxlength: 40
+  },
+  upiReferenceSubmittedAt: Date,
   cancelReason: String,
   statusHistory: [{
     status: String,

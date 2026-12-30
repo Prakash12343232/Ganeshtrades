@@ -35,6 +35,25 @@ const settingsSchema = new mongoose.Schema({
   isDeliveryRestrictionActive: {
     type: Boolean,
     default: true
+  },
+  isCashfreeEnabled: {
+    type: Boolean,
+    default: false
+  },
+  upiId: {
+    type: String,
+    trim: true,
+    default: ''
+  },
+  upiMerchantName: {
+    type: String,
+    trim: true,
+    default: 'Ganesh Trades'
+  },
+  upiQrImageUrl: {
+    type: String,
+    trim: true,
+    default: ''
   }
 }, { timestamps: true });
 

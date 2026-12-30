@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { forgotPassword, resetPassword, verifyOtp } from '../../services/api';
+import TurnstileWidget from '../../components/common/TurnstileWidget';
 import toast from 'react-hot-toast';
 import { FiPhone, FiKey, FiLock, FiArrowLeft, FiEye, FiEyeOff, FiCheck, FiX } from 'react-icons/fi';
 
@@ -13,7 +14,11 @@ export default function ForgotPassword() {
   const [showPass, setShowPass] = useState(false);
   const [loading, setLoading] = useState(false);
   const [countdown, setCountdown] = useState(0);
+  const [turnstileToken, setTurnstileToken] = useState('');
+  const [resetSignal, setResetSignal] = useState(0);
   const navigate = useNavigate();
+
+  const turnstileActive = Boolean((import.meta.env?.VITE_TURNSTILE_SITE_KEY || '').trim());
 
   useEffect(() => {
     let timer;
@@ -35,14 +40,17 @@ export default function ForgotPassword() {
 
   const handleSendOtp = async () => {
     if (!/^[6-9]\d{9}$/.test(mobile)) return toast.error('Enter valid 10-digit mobile');
+    if (turnstileActive && !turnstileToken) return toast.error('Please complete the security check');
     setLoading(true);
     try {
-      await forgotPassword({ mobile });
+      await forgotPassword({ mobile, ...(turnstileToken ? { turnstileToken } : {}) });
       setStep(2);
       setCountdown(60);
       toast.success('OTP sent to your mobile');
-    } catch (err) { toast.error(err.response?.data?.message || 'Failed'); }
-    finally { setLoading(false); }
+    } catch (err) {
+      toast.error(err.response?.data?.message || 'Failed');
+      setResetSignal((n) => n + 1);
+    } finally { setLoading(false); }
   };
 
   const handleVerifyOtp = async () => {
@@ -114,6 +122,7 @@ export default function ForgotPassword() {
                     placeholder="10-digit mobile" maxLength={10} />
                 </div>
               </div>
+              <TurnstileWidget onVerify={setTurnstileToken} resetSignal={resetSignal} />
               <button onClick={handleSendOtp} disabled={loading}
                 className="w-full py-3 bg-mint-500 hover:bg-mint-600 dark:hover:bg-mint-400 text-white rounded-xl font-extrabold transition-all shadow-lg shadow-mint-500/20 disabled:opacity-50 cursor-pointer">
                 {loading ? 'Sending...' : 'Send OTP'}

@@ -18,4 +18,4 @@ Disallow: /manager/
 Disallow: /worker/
 Disallow: /api/
 
-Sitemap: https://ganeshtrades.vercel.app/sitemap.xml
+Sitemap: https://ganeshtrades.pages.dev/sitemap.xml

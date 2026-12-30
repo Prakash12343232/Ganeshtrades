@@ -9,7 +9,7 @@ import {
   toGrams
 } from '../../utils/quantity';
 
-export default function LooseOrderControl({ product, large = false }) {
+export default function LooseOrderControl({ product, large = false, onWeightChange }) {
   const { addLooseToCart } = useCart();
   const auth = useAuth();
   const user = auth?.user;
@@ -41,6 +41,20 @@ export default function LooseOrderControl({ product, large = false }) {
     addLooseToCart(product, grams, { pricePerKg: rate, user });
   };
 
+  const handleAmountChange = (nextAmount) => {
+    setAmount(nextAmount);
+    if (typeof onWeightChange === 'function') {
+      onWeightChange(toGrams(nextAmount, unit));
+    }
+  };
+
+  const handleUnitChange = (nextUnit) => {
+    setUnit(nextUnit);
+    if (typeof onWeightChange === 'function') {
+      onWeightChange(toGrams(amount, nextUnit));
+    }
+  };
+
   const inputClass = large
     ? 'w-20 px-3 py-2.5 bg-white dark:bg-navy-950 border border-slate-200 dark:border-navy-700 rounded-lg text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-mint-500'
     : 'w-16 px-2 py-1.5 bg-white dark:bg-navy-950 border border-slate-200 dark:border-navy-700 rounded-lg text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-mint-500';
@@ -59,13 +73,13 @@ export default function LooseOrderControl({ product, large = false }) {
           min={unit === 'kg' ? '0.001' : '1'}
           step={unit === 'kg' ? '0.05' : '10'}
           value={amount}
-          onChange={e => setAmount(e.target.value)}
+          onChange={e => handleAmountChange(e.target.value)}
           aria-label={`Quantity for ${product.name}`}
           className={inputClass}
         />
         <select
           value={unit}
-          onChange={e => setUnit(e.target.value)}
+          onChange={e => handleUnitChange(e.target.value)}
           aria-label={`Weight unit for ${product.name}`}
           className={selectClass}
         >

@@ -33,7 +33,8 @@ const ROUTE_MOUNTS = {
   'supplierBills.js': '/api/supplier-bills',
   'grahak.js': '/api/grahak',
   'jobs.js': '/api/jobs',
-  'metrics.js': '/api/metrics'
+  'metrics.js': '/api/metrics',
+  'contact.js': '/api/contact'
 };
 
 // Endpoints consumed OUTSIDE services/api.js (e.g. media URLs built by utils/mediaUrl.js)

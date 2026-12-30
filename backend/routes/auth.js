@@ -18,6 +18,7 @@ const { pickFields, normalizeMobile, generateOTP, hashOTP, verifyOTP, validatePa
 const { clientErrorMessage } = require('../utils/errors');
 const { isTrustedCookieRequest } = require('../utils/origin');
 const googleAuth = require('../utils/googleAuth');
+const { requireTurnstile } = require('../utils/turnstile');
 
 const ACCESS_TOKEN_EXPIRE = process.env.JWT_ACCESS_EXPIRE || '15m';
 const REFRESH_TOKEN_DAYS = Math.max(1, Number(process.env.JWT_REFRESH_DAYS || 30));
@@ -644,7 +645,7 @@ router.delete('/account', authLimiter, protect, async (req, res) => {
 // @route   POST /api/auth/send-otp
 // @desc    Send OTP for registration or login
 // @access  Public
-router.post('/send-otp', otpLimiter, async (req, res) => {
+router.post('/send-otp', otpLimiter, requireTurnstile, async (req, res) => {
   try {
     const { mobile, purpose } = req.body;
     const normMobile = normalizeMobile(mobile);
@@ -882,7 +883,7 @@ router.post('/register', authLimiter, async (req, res) => {
 // @route   POST /api/auth/login
 // @desc    Login user (supports password or OTP)
 // @access  Public
-router.post('/login', authLimiter, async (req, res) => {
+router.post('/login', authLimiter, requireTurnstile, async (req, res) => {
   try {
     const { mobile, password, useOtp } = req.body;
     const normMobile = normalizeMobile(mobile);
@@ -1077,7 +1078,7 @@ router.put('/password', authLimiter, protect, async (req, res) => {
 // @route   POST /api/auth/forgot-password
 // @desc    Send OTP for password reset
 // @access  Public
-router.post('/forgot-password', otpLimiter, async (req, res) => {
+router.post('/forgot-password', otpLimiter, requireTurnstile, async (req, res) => {
   try {
     const normMobile = normalizeMobile(req.body.mobile);
     if (!normMobile) {

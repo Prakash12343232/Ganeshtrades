@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
-import { getPayments, getPendingPayments } from '../../services/api';
-import { FiDollarSign } from 'react-icons/fi';
+import { getPayments, getPendingPayments, getSettings, updateSettings } from '../../services/api';
+import toast from 'react-hot-toast';
+import { FiDollarSign, FiSettings, FiSave } from 'react-icons/fi';
 import { CardListSkeleton, TableSkeleton } from '../../components/common/Skeleton';
 import EmptyState from '../../components/common/EmptyState';
 
@@ -11,6 +12,14 @@ export default function AdminPayments() {
   const [tab, setTab] = useState('payments');
   const [pagination, setPagination] = useState({ total: 0, page: 1, pages: 1 });
   const [pendingPagination, setPendingPagination] = useState({ total: 0, page: 1, pages: 1 });
+
+  // Payment Settings (UPI QR/ID + Cashfree ON/OFF toggle)
+  const [upiId, setUpiId] = useState('');
+  const [upiMerchantName, setUpiMerchantName] = useState('Ganesh Trades');
+  const [upiQrImageUrl, setUpiQrImageUrl] = useState('');
+  const [isCashfreeEnabled, setIsCashfreeEnabled] = useState(false);
+  const [savingSettings, setSavingSettings] = useState(false);
+  const [showSettingsPanel, setShowSettingsPanel] = useState(false);
 
   const fetchPayments = (nextPage = 1) => {
     return getPayments({ page: nextPage, limit: 20 })
@@ -33,12 +42,122 @@ export default function AdminPayments() {
   };
 
   useEffect(() => {
-    Promise.all([fetchPayments(1), fetchPending(1)]).finally(() => setLoading(false));
+    const loadSettings = typeof getSettings === 'function'
+      ? getSettings()
+          .then((res) => {
+            const s = res?.data?.data;
+            if (s) {
+              setUpiId(s.upiId || '');
+              setUpiMerchantName(s.upiMerchantName || 'Ganesh Trades');
+              setUpiQrImageUrl(s.upiQrImageUrl || '');
+              setIsCashfreeEnabled(Boolean(s.isCashfreeEnabled));
+            }
+          })
+          .catch(() => {})
+      : Promise.resolve();
+
+    Promise.all([fetchPayments(1), fetchPending(1), loadSettings]).finally(() => setLoading(false));
   }, []);
+
+  const handleSavePaymentSettings = async (e) => {
+    e.preventDefault();
+    setSavingSettings(true);
+    try {
+      const { data } = await updateSettings({
+        upiId: upiId.trim(),
+        upiMerchantName: upiMerchantName.trim() || 'Ganesh Trades',
+        upiQrImageUrl: upiQrImageUrl.trim(),
+        isCashfreeEnabled
+      });
+      const updated = data?.data;
+      if (updated) {
+        setUpiId(updated.upiId || '');
+        setUpiMerchantName(updated.upiMerchantName || 'Ganesh Trades');
+        setUpiQrImageUrl(updated.upiQrImageUrl || '');
+        setIsCashfreeEnabled(Boolean(updated.isCashfreeEnabled));
+      }
+      toast.success('Payment settings saved');
+    } catch (err) {
+      toast.error(err?.response?.data?.message || 'Failed to save payment settings');
+    } finally {
+      setSavingSettings(false);
+    }
+  };
 
   return (
     <div>
-      <h1 className="text-2xl font-bold text-gray-800 mb-6">Payments</h1>
+      <div className="flex items-center justify-between flex-wrap gap-3 mb-6">
+        <h1 className="text-2xl font-bold text-gray-800">Payments</h1>
+        <button
+          type="button"
+          onClick={() => setShowSettingsPanel((v) => !v)}
+          className="px-4 py-2 rounded-xl text-sm font-semibold border border-gray-200 bg-white hover:bg-gray-50 text-gray-700 flex items-center gap-2 cursor-pointer"
+        >
+          <FiSettings className="w-4 h-4 text-primary-600" />
+          Payment Settings (UPI &amp; Cashfree: {isCashfreeEnabled ? 'ON' : 'OFF'})
+        </button>
+      </div>
+
+      {showSettingsPanel && (
+        <form onSubmit={handleSavePaymentSettings} className="bg-white rounded-2xl border border-gray-200 p-5 mb-6 space-y-4 shadow-sm">
+          <div className="flex items-center justify-between gap-3 flex-wrap border-b border-gray-100 pb-3">
+            <div>
+              <h2 className="font-bold text-gray-800">UPI QR / UPI ID &amp; Gateway Settings</h2>
+              <p className="text-xs text-gray-500">Customers pay via your UPI ID/QR and orders stay pending until you confirm money in bank.</p>
+            </div>
+            <label className="inline-flex items-center gap-2 text-sm font-semibold text-gray-700 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={isCashfreeEnabled}
+                onChange={(e) => setIsCashfreeEnabled(e.target.checked)}
+                className="w-4 h-4 rounded text-primary-600"
+              />
+              Enable Cashfree Gateway
+            </label>
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+            <div>
+              <label className="block text-xs font-semibold text-gray-600 mb-1">Merchant UPI ID</label>
+              <input
+                type="text"
+                value={upiId}
+                onChange={(e) => setUpiId(e.target.value)}
+                placeholder="e.g. yourname@okicici"
+                className="w-full px-3 py-2 border border-gray-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-primary-400"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-gray-600 mb-1">Merchant Display Name</label>
+              <input
+                type="text"
+                value={upiMerchantName}
+                onChange={(e) => setUpiMerchantName(e.target.value)}
+                placeholder="Ganesh Trades"
+                className="w-full px-3 py-2 border border-gray-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-primary-400"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-gray-600 mb-1">Custom QR Image URL (optional)</label>
+              <input
+                type="text"
+                value={upiQrImageUrl}
+                onChange={(e) => setUpiQrImageUrl(e.target.value)}
+                placeholder="Auto-generated from UPI ID if blank"
+                className="w-full px-3 py-2 border border-gray-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-primary-400"
+              />
+            </div>
+          </div>
+          <div className="flex justify-end">
+            <button
+              type="submit"
+              disabled={savingSettings}
+              className="px-5 py-2 rounded-xl bg-primary-600 hover:bg-primary-700 text-white text-sm font-semibold flex items-center gap-2 disabled:opacity-50 cursor-pointer"
+            >
+              <FiSave className="w-4 h-4" /> {savingSettings ? 'Saving...' : 'Save Payment Settings'}
+            </button>
+          </div>
+        </form>
+      )}
 
       <div className="flex flex-wrap gap-2 mb-6">
         <button onClick={() => setTab('payments')} className={`px-4 py-2 rounded-lg text-sm font-medium ${tab === 'payments' ? 'bg-primary-600 text-white' : 'bg-white text-gray-600 border'}`}>All Payments</button>

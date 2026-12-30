@@ -19,7 +19,8 @@ vi.mock('../../services/api', () => ({
   checkServiceability: vi.fn(),
   createPaymentOrder: vi.fn(),
   verifyPayment: vi.fn(),
-  getTimeSlots: vi.fn()
+  getTimeSlots: vi.fn(),
+  getSettings: vi.fn()
 }));
 
 vi.mock('../../context/CartContext', () => ({
@@ -39,7 +40,7 @@ vi.mock('react-hot-toast', () => ({
   default: { success: vi.fn(), error: vi.fn() }
 }));
 
-const { createOrder, checkServiceability, createPaymentOrder } = await import('../../services/api');
+const { createOrder, checkServiceability, createPaymentOrder, getSettings } = await import('../../services/api');
 const { default: Cart } = await import('./Cart.jsx');
 
 const CART_ITEMS = [
@@ -64,12 +65,35 @@ describe('Cart place-order duplicate protection', () => {
     cartState.items = [...CART_ITEMS];
     cartState.totalAmount = 200;
     authState.user = { ...USER };
+    getSettings.mockResolvedValue({ data: { data: { isCashfreeEnabled: false, upiId: 'ganeshtrades@okicici', upiMerchantName: 'Ganesh Trades' } } });
     checkServiceability.mockResolvedValue({ data: { data: { serviceable: true, distance: 2, radius: 15 } } });
     createOrder.mockResolvedValue({ data: { data: { _id: 'o1', orderNumber: 'GT2026000001', finalAmount: 200 } } });
   });
 
-  it('clears the cart immediately once the order is created (online payment init fails)', async () => {
+  it('hides Online Payment Gateway when Cashfree is OFF and places manual UPI QR/ID order as pending', async () => {
     await renderCart();
+    await waitFor(() => {
+      expect(screen.getByText('ganeshtrades@okicici')).toBeInTheDocument();
+    });
+    expect(screen.queryByText(/Online Payment Gateway/)).not.toBeInTheDocument();
+    expect(screen.getByText(/UPI QR \/ UPI ID/)).toBeInTheDocument();
+    expect(screen.getByText(/Cash on Delivery/)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Place Order' }));
+
+    await waitFor(() => {
+      expect(createOrder).toHaveBeenCalledWith(expect.objectContaining({ paymentMethod: 'upi' }));
+      expect(clearCartMock).toHaveBeenCalled();
+      expect(navigateMock).toHaveBeenCalledWith('/orders/o1');
+    });
+    expect(createPaymentOrder).not.toHaveBeenCalled();
+  });
+
+  it('clears the cart immediately once the order is created (online payment init fails when Cashfree is ON)', async () => {
+    getSettings.mockResolvedValue({ data: { data: { isCashfreeEnabled: true } } });
+    await renderCart();
+    await screen.findByText(/Online Payment Gateway/);
+    fireEvent.click(screen.getByRole('radio', { name: /Online Payment Gateway/ }));
     createPaymentOrder.mockRejectedValue({ response: { data: { message: 'gateway down' } } });
 
     fireEvent.click(screen.getByRole('button', { name: /Pay ₹200.00 Online/ }));
@@ -86,8 +110,11 @@ describe('Cart place-order duplicate protection', () => {
     expect(toast.error).toHaveBeenCalled();
   });
 
-  it('clears the cart and returns a duplicate-order-safe null cart even on payment success path', async () => {
+  it('clears the cart and returns a duplicate-order-safe null cart even on payment success path (Cashfree ON)', async () => {
+    getSettings.mockResolvedValue({ data: { data: { isCashfreeEnabled: true } } });
     await renderCart();
+    await screen.findByText(/Online Payment Gateway/);
+    fireEvent.click(screen.getByRole('radio', { name: /Online Payment Gateway/ }));
     createPaymentOrder.mockResolvedValue({ data: { data: { gatewayOrderId: 'order_x', paymentId: 'p1', amount: 200 } } });
 
     fireEvent.click(screen.getByRole('button', { name: /Pay ₹200.00 Online/ }));
@@ -101,8 +128,11 @@ describe('Cart place-order duplicate protection', () => {
     expect(cartState.items).toHaveLength(0);
   });
 
-  it('navigates to the created order when the payment modal is closed (resume payment flow)', async () => {
+  it('navigates to the created order when the payment modal is closed (resume payment flow when Cashfree ON)', async () => {
+    getSettings.mockResolvedValue({ data: { data: { isCashfreeEnabled: true } } });
     await renderCart();
+    await screen.findByText(/Online Payment Gateway/);
+    fireEvent.click(screen.getByRole('radio', { name: /Online Payment Gateway/ }));
     createPaymentOrder.mockResolvedValue({ data: { data: { gatewayOrderId: 'order_x', paymentId: 'p1', amount: 200 } } });
 
     fireEvent.click(screen.getByRole('button', { name: /Pay ₹200.00 Online/ }));
@@ -132,13 +162,15 @@ describe('Cart place-order duplicate protection', () => {
     expect(createPaymentOrder).not.toHaveBeenCalled();
   });
 
-  it('renders all accessible payment options and sub-modes with readable text', async () => {
+  it('renders all accessible payment options and sub-modes when Cashfree is ON', async () => {
+    getSettings.mockResolvedValue({ data: { data: { isCashfreeEnabled: true } } });
     await renderCart();
-    expect(screen.getByText(/Online Payment Gateway/)).toBeInTheDocument();
+    await screen.findByText(/Online Payment Gateway/);
+    expect(screen.getByText(/UPI QR \/ UPI ID/)).toBeInTheDocument();
     expect(screen.getByText(/Cash on Delivery/)).toBeInTheDocument();
     expect(screen.getByText(/Credit \(Khata Account\)/)).toBeInTheDocument();
 
-    // Default online mode shows sub-modes
+    fireEvent.click(screen.getByRole('radio', { name: /Online Payment Gateway/ }));
     expect(screen.getByRole('button', { name: /UPI \/ GPay \/ PhonePe/ })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Debit Card/ })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Credit Card/ })).toBeInTheDocument();

@@ -34,7 +34,7 @@ services:
       - key: ALERT_WEBHOOK_URL
         sync: false
       - key: FRONTEND_URL
-        value: https://ganeshtrades.vercel.app,https://ganeshtrades1.onrender.com
+        value: https://ganeshtrades.pages.dev,https://ganeshtrades.vercel.app,https://ganeshtrades1.onrender.com
       - key: CORS_EXTRA_ORIGINS
         sync: false
       - key: JWT_ACCESS_EXPIRE
@@ -84,6 +84,28 @@ services:
       - key: CLOUDINARY_API_KEY
         sync: false
       - key: CLOUDINARY_API_SECRET
+        sync: false
+      - key: MERCHANT_UPI_ID
+        sync: false
+      - key: MERCHANT_UPI_NAME
+        value: Ganesh Trades
+      - key: RESEND_API_KEY
+        sync: false
+      - key: RESEND_FROM_EMAIL
+        value: Ganesh Trades <onboarding@resend.dev>
+      - key: ORDER_NOTIFY_EMAIL
+        sync: false
+      - key: TURNSTILE_SECRET_KEY
+        sync: false
+      - key: CASHFREE_ENABLED
+        value: "false"
+      - key: CASHFREE_APP_ID
+        sync: false
+      - key: CASHFREE_SECRET_KEY
+        sync: false
+      - key: CASHFREE_ENV
+        sync: false
+      - key: CASHFREE_WEBHOOK_URL
         sync: false
       - key: RAZORPAY_KEY_SECRET
         sync: false

@@ -1,14 +1,17 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useParams } from 'react-router-dom';
-import { getOrder, cancelOrder, downloadInvoice, rescheduleOrder, createPaymentOrder } from '../../services/api';
+import { getOrder, cancelOrder, downloadInvoice, rescheduleOrder, createPaymentOrder, verifyPayment, getSettings } from '../../services/api';
 import toast from 'react-hot-toast';
 import { FiDownload, FiX, FiCheck, FiClock, FiTruck, FiPackage, FiCalendar, FiZap, FiEdit3, FiCreditCard, FiSmartphone, FiGlobe } from 'react-icons/fi';
+import { FaWhatsapp } from 'react-icons/fa';
 import ProductImage from '../../components/common/ProductImage';
 import PaymentGatewayModal from '../../components/common/PaymentGatewayModal';
+import UpiPaymentCard from '../../components/common/UpiPaymentCard';
 import { DetailPageSkeleton } from '../../components/common/Skeleton';
 import EmptyState from '../../components/common/EmptyState';
 import { useTimeSlots } from '../../utils/useTimeSlots';
 import { calculateLoosePrice, formatWeight } from '../../utils/quantity';
+import { buildWhatsAppUrl, buildOrderWhatsAppMessage } from '../../utils/whatsapp';
 
 const STATUS_STEPS = ['pending', 'confirmed', 'processing', 'out_for_delivery', 'delivered'];
 const STEP_LABELS = {
@@ -23,6 +26,7 @@ const STEP_ICONS = { pending: <FiClock />, confirmed: <FiCheck />, processing: <
 export default function OrderDetail() {
   const { id } = useParams();
   const [order, setOrder] = useState(null);
+  const [storeSettings, setStoreSettings] = useState({ isCashfreeEnabled: false, upiId: '', upiMerchantName: 'Ganesh Trades', upiQrImageUrl: '' });
   const [loading, setLoading] = useState(true);
   const [showReschedule, setShowReschedule] = useState(false);
   const [reschedDate, setReschedDate] = useState('');
@@ -35,6 +39,7 @@ export default function OrderDetail() {
   const [payingMode, setPayingMode] = useState('upi');
   const [pendingGateway, setPendingGateway] = useState(null);
   const [payingLoading, setPayingLoading] = useState(false);
+  const verifiedReturnOrderRef = useRef(null);
 
   const refreshOrder = async () => {
     const { data } = await getOrder(id);
@@ -43,6 +48,38 @@ export default function OrderDetail() {
 
   useEffect(() => {
     getOrder(id).then(res => setOrder(res.data.data)).catch(() => toast.error('Failed to load')).finally(() => setLoading(false));
+    if (typeof getSettings === 'function') {
+      getSettings()
+        .then((res) => {
+          if (res?.data?.data) setStoreSettings(res.data.data);
+        })
+        .catch(() => {});
+    }
+  }, [id]);
+
+  // Handle Cashfree return_url redirect (?order_id=GATEWAY_ORDER_ID) for _self / 3DS fallback flows
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    const returnedGatewayOrderId = params.get('order_id');
+    if (!returnedGatewayOrderId || verifiedReturnOrderRef.current === returnedGatewayOrderId) return;
+
+    verifiedReturnOrderRef.current = returnedGatewayOrderId;
+    window.history.replaceState({}, '', window.location.pathname);
+
+    verifyPayment({ gatewayOrderId: returnedGatewayOrderId })
+      .then(async () => {
+        toast.success('💳 Payment successful! Order confirmed.');
+        const { data } = await getOrder(id);
+        setOrder(data.data);
+      })
+      .catch(async (err) => {
+        const msg = err?.response?.data?.message || 'Payment verification pending';
+        toast(msg, { icon: 'ℹ️' });
+        await getOrder(id)
+          .then(({ data }) => setOrder(data.data))
+          .catch(() => {});
+      });
   }, [id]);
 
   const handlePayNow = async () => {
@@ -109,7 +146,12 @@ export default function OrderDetail() {
 
   const currentStep = STATUS_STEPS.indexOf(order.orderStatus);
   const canReschedule = !['processing', 'out_for_delivery', 'delivered', 'cancelled'].includes(order.orderStatus);
-  const payableOnline = !['paid', 'refunded'].includes(order.paymentStatus)
+  const isUnpaidUpi = !['paid', 'refunded'].includes(order.paymentStatus)
+    && order.paymentMethod === 'upi'
+    && order.orderStatus !== 'cancelled';
+  const showManualUpiCard = isUnpaidUpi && !storeSettings?.isCashfreeEnabled;
+  const payableOnline = Boolean(storeSettings?.isCashfreeEnabled)
+    && !['paid', 'refunded'].includes(order.paymentStatus)
     && ['upi', 'card', 'bank_transfer'].includes(order.paymentMethod)
     && order.orderStatus !== 'cancelled';
 
@@ -153,6 +195,15 @@ export default function OrderDetail() {
             </div>
           </div>
           <div className="flex flex-wrap gap-2 sm:gap-3">
+            <a
+              href={buildWhatsAppUrl(buildOrderWhatsAppMessage(order))}
+              target="_blank"
+              rel="noopener noreferrer"
+              id="whatsapp-order-btn"
+              className="flex items-center gap-2 px-4 py-2 bg-emerald-500/15 text-emerald-300 border border-emerald-500/40 rounded-xl text-sm font-semibold hover:bg-emerald-500/25 transition-all"
+            >
+              <FaWhatsapp className="w-4 h-4" /> Order on WhatsApp
+            </a>
             <button onClick={handleDownloadInvoice} className="flex items-center gap-2 px-4 py-2 bg-navy-800 text-mint-300 border border-mint-500/30 rounded-xl text-sm font-semibold hover:bg-navy-750 transition-all" id="download-invoice">
               <FiDownload /> Invoice
             </button>
@@ -339,11 +390,29 @@ export default function OrderDetail() {
               <div className="flex justify-between"><span className="text-slate-400">Status</span>
                 <span className={`capitalize font-medium ${order.paymentStatus === 'paid' ? 'text-mint-400' : 'text-amber-400'}`}>{order.paymentStatus}</span>
               </div>
+              {order.upiReference && (
+                <div className="flex justify-between gap-2"><span className="text-slate-400">UPI Ref / UTR</span><span className="font-mono text-xs text-mint-300">{order.upiReference}</span></div>
+              )}
               {order.distanceFromShop > 0 && (
                 <div className="flex justify-between"><span className="text-slate-400">Distance</span><span className="text-slate-200">{order.distanceFromShop} KM</span></div>
               )}
             </div>
           </div>
+
+          {showManualUpiCard && (
+            <UpiPaymentCard
+              orderId={order._id}
+              orderNumber={order.orderNumber}
+              amount={order.finalAmount}
+              upiId={storeSettings?.upiId}
+              merchantName={storeSettings?.upiMerchantName || 'Ganesh Trades'}
+              qrImageUrl={storeSettings?.upiQrImageUrl}
+              existingReference={order.upiReference || ''}
+              onReferenceSaved={(updatedOrder) => {
+                if (updatedOrder) setOrder((prev) => ({ ...prev, ...updatedOrder }));
+              }}
+            />
+          )}
 
           {payableOnline && (
             <div className="bg-navy-900 rounded-2xl border border-mint-500/40 p-6">

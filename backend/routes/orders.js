@@ -12,6 +12,7 @@ const {
   rescheduleOrder,
   updateOrderStatus,
   cancelOrder,
+  submitUpiReference,
   getOrderInvoice
 } = require('../controllers/orderController');
 
@@ -38,6 +39,9 @@ router.put('/:id/status', protect, authorize('admin', 'manager'), updateOrderSta
 
 // ─── PUT /api/orders/:id/cancel ───
 router.put('/:id/cancel', protect, cancelOrder);
+
+// ─── POST /api/orders/:id/upi-reference — Customer shares UPI UTR while status stays pending ───
+router.post('/:id/upi-reference', protect, checkoutLimiter, submitUpiReference);
 
 // ─── GET /api/orders/:id/invoice ───
 router.get('/:id/invoice', protect, checkoutLimiter, getOrderInvoice);

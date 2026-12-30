@@ -3,10 +3,12 @@ import { render, screen, waitFor, fireEvent } from '@testing-library/react';
 
 vi.mock('../../services/api', () => ({
   getPayments: vi.fn(),
-  getPendingPayments: vi.fn()
+  getPendingPayments: vi.fn(),
+  getSettings: vi.fn(),
+  updateSettings: vi.fn()
 }));
 
-const { getPayments, getPendingPayments } = await import('../../services/api');
+const { getPayments, getPendingPayments, getSettings, updateSettings } = await import('../../services/api');
 const AdminPayments = (await import('./AdminPayments.jsx')).default;
 
 const payment = (id, extra = {}) => ({
@@ -25,6 +27,26 @@ describe('AdminPayments', () => {
     vi.clearAllMocks();
     getPayments.mockResolvedValue({ data: { data: [payment('p1')], pagination: { total: 1, page: 1, pages: 1 } } });
     getPendingPayments.mockResolvedValue({ data: { data: [] } });
+    getSettings.mockResolvedValue({
+      data: {
+        data: {
+          upiId: 'ganesh@upi',
+          upiMerchantName: 'Ganesh Trades',
+          upiQrImageUrl: '',
+          isCashfreeEnabled: false
+        }
+      }
+    });
+    updateSettings.mockResolvedValue({
+      data: {
+        data: {
+          upiId: 'ganesh@upi',
+          upiMerchantName: 'Ganesh Trades',
+          upiQrImageUrl: '',
+          isCashfreeEnabled: false
+        }
+      }
+    });
   });
 
   it('loads the first page with limit 20 and renders payment rows', async () => {
