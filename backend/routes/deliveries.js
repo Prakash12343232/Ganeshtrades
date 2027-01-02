@@ -5,8 +5,9 @@ const Order = require('../models/Order');
 const Notification = require('../models/Notification');
 const { protect, authorize } = require('../middleware/auth');
 const { createAuditLog } = require('../utils/auditLogger');
-const { parsePagination } = require('../utils/security');
+const { parsePagination, parseObjectId, parseEnum } = require('../utils/security');
 const { clientErrorMessage } = require('../utils/errors');
+const { invalidateCache } = require('../utils/cache');
 
 const DELIVERY_STATUSES = ['assigned', 'picked_up', 'on_the_way', 'delivered', 'failed'];
 
@@ -15,7 +16,8 @@ router.use(protect, authorize('admin', 'manager'));
 // POST /api/deliveries - Assign delivery
 router.post('/', async (req, res) => {
   try {
-    const { orderId, deliveryPersonName, deliveryPersonMobile, notes } = req.body;
+    const orderId = parseObjectId(req.body.orderId, 'orderId');
+    const { deliveryPersonName, deliveryPersonMobile, notes } = req.body;
     if (!/^[6-9]\d{9}$/.test(String(deliveryPersonMobile))) {
       return res.status(400).json({ success: false, message: 'Invalid delivery person mobile number' });
     }
@@ -67,11 +69,12 @@ router.post('/', async (req, res) => {
       type: 'order', recipient: order.user
     });
 
+    await invalidateCache('dashboard');
     await createAuditLog(req.user._id, canReassign ? 'delivery_reassign' : 'delivery_assign', 'delivery', delivery._id, { orderId }, req);
     res.status(201).json({ success: true, data: delivery });
   } catch (error) {
     console.error('❌ deliveries error:', error);
-    res.status(400).json({ success: false, message: clientErrorMessage(error) });
+    res.status(error.status || 400).json({ success: false, message: clientErrorMessage(error) });
   }
 });
 
@@ -81,13 +84,29 @@ router.get('/', async (req, res) => {
     const { status, deliveryType, scheduledDate, timeSlot, page = 1, limit = 50 } = req.query;
     const paging = parsePagination(page, limit, 100);
     const query = {};
-    if (status) query.status = status;
+    if (status) query.status = parseEnum(status, DELIVERY_STATUSES, 'status');
+    const validDeliveryType = deliveryType ? parseEnum(deliveryType, ['instant', 'scheduled'], 'deliveryType') : null;
+    const validTimeSlot = timeSlot ? parseEnum(timeSlot, Order.TIME_SLOTS, 'timeSlot') : null;
+    let dayStart = null;
+    let dayEnd = null;
+    if (scheduledDate) {
+      if (typeof scheduledDate !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(scheduledDate)) {
+        return res.status(400).json({ success: false, message: 'Invalid scheduledDate format. Use YYYY-MM-DD.' });
+      }
+      const [year, month, day] = scheduledDate.split('-').map(Number);
+      dayStart = new Date(year, month - 1, day);
+      if (!Number.isFinite(dayStart.getTime()) || dayStart.getFullYear() !== year || dayStart.getMonth() !== month - 1 || dayStart.getDate() !== day) {
+        return res.status(400).json({ success: false, message: 'Invalid scheduledDate' });
+      }
+      dayEnd = new Date(dayStart);
+      dayEnd.setDate(dayEnd.getDate() + 1);
+    }
 
     // BUG-03 fix: when schedule sub-filters are present, fetch all matching docs
     // then paginate in-memory to keep accurate counts.
     // These fields live on the nested order document so can't be filtered at DB level
     // without an aggregation. This approach is safe given expected delivery volumes (<10k).
-    const hasSubFilter = !!(deliveryType || scheduledDate || timeSlot);
+    const hasSubFilter = !!(validDeliveryType || dayStart || validTimeSlot);
 
     const total = await Delivery.countDocuments(query);
 
@@ -109,21 +128,17 @@ router.get('/', async (req, res) => {
     let deliveries = await deliveriesQuery;
 
     // Post-filter by order delivery type / schedule if needed
-    if (deliveryType) {
-      deliveries = deliveries.filter(d => d.order?.deliveryType === deliveryType);
+    if (validDeliveryType) {
+      deliveries = deliveries.filter(d => d.order?.deliveryType === validDeliveryType);
     }
-    if (scheduledDate) {
-      const [year, month, day] = scheduledDate.split('-');
-      const dayStart = new Date(year, month - 1, day);
-      const dayEnd = new Date(dayStart);
-      dayEnd.setDate(dayEnd.getDate() + 1);
+    if (dayStart && dayEnd) {
       deliveries = deliveries.filter(d => {
         const dd = d.order?.scheduledDelivery?.date;
         return dd && new Date(dd) >= dayStart && new Date(dd) < dayEnd;
       });
     }
-    if (timeSlot) {
-      deliveries = deliveries.filter(d => d.order?.scheduledDelivery?.timeSlot === timeSlot);
+    if (validTimeSlot) {
+      deliveries = deliveries.filter(d => d.order?.scheduledDelivery?.timeSlot === validTimeSlot);
     }
 
     const filteredTotal = hasSubFilter ? deliveries.length : total;
@@ -144,7 +159,7 @@ router.get('/', async (req, res) => {
     });
   } catch (error) {
     console.error('❌ deliveries error:', error);
-    res.status(500).json({ success: false, message: clientErrorMessage(error) });
+    res.status(error.status || 500).json({ success: false, message: clientErrorMessage(error) });
   }
 });
 
@@ -219,11 +234,12 @@ router.get('/today-priority', async (req, res) => {
 // PUT /api/deliveries/:id/status - Update delivery status
 router.put('/:id/status', async (req, res) => {
   try {
+    const deliveryId = parseObjectId(req.params.id, 'deliveryId');
     const { status, note, location } = req.body;
     if (!DELIVERY_STATUSES.includes(status)) {
       return res.status(400).json({ success: false, message: 'Invalid delivery status' });
     }
-    const delivery = await Delivery.findById(req.params.id);
+    const delivery = await Delivery.findById(deliveryId);
     if (!delivery) return res.status(404).json({ success: false, message: 'Delivery not found' });
 
     delivery.status = status;
@@ -259,11 +275,12 @@ router.put('/:id/status', async (req, res) => {
       }
     }
 
+    await invalidateCache('dashboard');
     await createAuditLog(req.user._id, 'delivery_update', 'delivery', delivery._id, { status }, req);
     res.json({ success: true, data: delivery });
   } catch (error) {
     console.error('❌ deliveries error:', error);
-    res.status(400).json({ success: false, message: clientErrorMessage(error) });
+    res.status(error.status || 400).json({ success: false, message: clientErrorMessage(error) });
   }
 });
 

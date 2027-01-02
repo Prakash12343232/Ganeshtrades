@@ -76,4 +76,25 @@ describe('AdminProducts', () => {
       });
     });
   });
+
+  it('debounces rapid search input changes so every keystroke does not trigger an API call', async () => {
+    render(<AdminProducts />);
+    await screen.findByText('Royal Basmati Rice');
+    getProducts.mockClear();
+
+    const input = screen.getByPlaceholderText('Search by name, brand...');
+    fireEvent.change(input, { target: { value: 'R' } });
+    fireEvent.change(input, { target: { value: 'Ri' } });
+    fireEvent.change(input, { target: { value: 'Ric' } });
+    fireEvent.change(input, { target: { value: 'Rice' } });
+
+    expect(getProducts).not.toHaveBeenCalled();
+
+    await waitFor(() => {
+      expect(getProducts).toHaveBeenCalledTimes(1);
+      expect(getProducts).toHaveBeenLastCalledWith({
+        page: 1, limit: 20, status: 'all', search: 'Rice'
+      });
+    });
+  });
 });

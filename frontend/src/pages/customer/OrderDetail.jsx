@@ -5,7 +5,10 @@ import toast from 'react-hot-toast';
 import { FiDownload, FiX, FiCheck, FiClock, FiTruck, FiPackage, FiCalendar, FiZap, FiEdit3, FiCreditCard, FiSmartphone, FiGlobe } from 'react-icons/fi';
 import ProductImage from '../../components/common/ProductImage';
 import PaymentGatewayModal from '../../components/common/PaymentGatewayModal';
+import { DetailPageSkeleton } from '../../components/common/Skeleton';
+import EmptyState from '../../components/common/EmptyState';
 import { useTimeSlots } from '../../utils/useTimeSlots';
+import { calculateLoosePrice, formatWeight } from '../../utils/quantity';
 
 const STATUS_STEPS = ['pending', 'confirmed', 'processing', 'out_for_delivery', 'delivered'];
 const STEP_LABELS = {
@@ -91,8 +94,18 @@ export default function OrderDetail() {
     finally { setRescheduling(false); }
   };
 
-  if (loading) return <div className="flex justify-center py-20"><div className="animate-spin rounded-full h-12 w-12 border-t-2 border-mint-400"></div></div>;
-  if (!order) return <div className="text-center py-20 text-slate-400">Order not found</div>;
+  if (loading) return <DetailPageSkeleton />;
+  if (!order) {
+    return (
+      <EmptyState
+        icon="📦"
+        title="Order not found"
+        description="We could not locate this order. It may have been removed or belong to another account."
+        action={{ label: 'Back to My Orders', to: '/orders' }}
+        secondaryAction={{ label: 'Browse Products', to: '/products' }}
+      />
+    );
+  }
 
   const currentStep = STATUS_STEPS.indexOf(order.orderStatus);
   const canReschedule = !['processing', 'out_for_delivery', 'delivered', 'cancelled'].includes(order.orderStatus);
@@ -121,11 +134,11 @@ export default function OrderDetail() {
   return (
     <div className="animate-fadeIn space-y-6">
       {/* Header */}
-      <div className="bg-navy-900 rounded-2xl border border-navy-800 p-6">
+      <div className="bg-navy-900 rounded-2xl border border-navy-800 p-5 sm:p-6">
         <div className="flex items-center justify-between flex-wrap gap-4">
           <div>
             <h1 className="text-2xl font-bold text-white">Order #{order.orderNumber}</h1>
-            <div className="flex items-center gap-3 mt-1">
+            <div className="flex flex-wrap items-center gap-2 sm:gap-3 mt-1">
               <p className="text-sm text-slate-400">{new Date(order.createdAt).toLocaleString('en-IN')}</p>
               {order.deliveryType === 'scheduled' && (
                 <span className="inline-flex items-center gap-1 px-2.5 py-0.5 bg-mint-500/10 border border-mint-500/30 text-mint-400 text-xs font-medium rounded-full">
@@ -139,7 +152,7 @@ export default function OrderDetail() {
               )}
             </div>
           </div>
-          <div className="flex gap-3">
+          <div className="flex flex-wrap gap-2 sm:gap-3">
             <button onClick={handleDownloadInvoice} className="flex items-center gap-2 px-4 py-2 bg-navy-800 text-mint-300 border border-mint-500/30 rounded-xl text-sm font-semibold hover:bg-navy-750 transition-all" id="download-invoice">
               <FiDownload /> Invoice
             </button>
@@ -240,17 +253,31 @@ export default function OrderDetail() {
         <div className="lg:col-span-2 bg-navy-900 rounded-2xl border border-navy-800 p-6">
           <h2 className="font-bold text-white mb-4">Order Items</h2>
           <div className="space-y-3">
-            {order.items?.map((item, i) => (
-              <div key={i} className="flex items-center justify-between p-3 bg-navy-950 rounded-xl border border-navy-800">
-                <div className="flex items-center gap-3">
-                  <div className="w-12 h-12 bg-navy-900 rounded-lg border border-navy-800 overflow-hidden flex-shrink-0">
-                    <ProductImage src={item.product?.image || item.image} alt={item.name} showFallbackLabel={false} />
+            {order.items?.map((item, i) => {
+              const lineTotal = item.total != null
+                ? item.total
+                : item.isLoose
+                  ? calculateLoosePrice(item.pricePerKg ?? item.price, item.quantityGrams)
+                  : (item.price || 0) * (item.quantity || 0);
+              return (
+                <div key={i} className="flex items-center justify-between p-3 bg-navy-950 rounded-xl border border-navy-800">
+                  <div className="flex items-center gap-3">
+                    <div className="w-12 h-12 bg-navy-900 rounded-lg border border-navy-800 overflow-hidden flex-shrink-0">
+                      <ProductImage src={item.product?.image || item.image} alt={item.name} showFallbackLabel={false} />
+                    </div>
+                    <div>
+                      <p className="font-medium text-sm text-white">{item.name}</p>
+                      {item.isLoose ? (
+                        <p className="text-xs text-slate-400">₹{Number(item.pricePerKg ?? item.price).toFixed(2)}/kg × {formatWeight(item.quantityGrams)}</p>
+                      ) : (
+                        <p className="text-xs text-slate-400">₹{item.price} × {item.quantity}</p>
+                      )}
+                    </div>
                   </div>
-                  <div><p className="font-medium text-sm text-white">{item.name}</p><p className="text-xs text-slate-400">₹{item.price} × {item.quantity}</p></div>
+                  <span className="font-bold text-mint-400">₹{lineTotal.toFixed(2)}</span>
                 </div>
-                <span className="font-bold text-mint-400">₹{item.total?.toFixed(2)}</span>
-              </div>
-            ))}
+              );
+            })}
           </div>
 
           <div className="border-t border-navy-800 mt-4 pt-4 space-y-2 text-sm">

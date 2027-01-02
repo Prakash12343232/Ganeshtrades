@@ -117,6 +117,14 @@ function parsePositiveNumber(value, fieldName = 'amount', max = 10000000) {
   return Math.round(num * 100) / 100;
 }
 
+function parseBoolean(value, fieldName = 'value') {
+  if (value === true || value === 'true' || value === 1 || value === '1') return true;
+  if (value === false || value === 'false' || value === 0 || value === '0') return false;
+  const err = new Error(`Invalid ${fieldName}: must be true or false`);
+  err.exposed = true;
+  throw err;
+}
+
 function parseNonNegativeNumber(value, fieldName = 'amount', max = 10000000) {
   const num = Number(value);
   if (!Number.isFinite(num) || num < 0 || num > max) {
@@ -231,6 +239,67 @@ function validatePasswordStrength(password) {
   return { valid: errors.length === 0, errors, strength };
 }
 
+const mongoose = require('mongoose');
+
+function isValidObjectId(value) {
+  return typeof value === 'string' && /^[0-9a-fA-F]{24}$/.test(value) && mongoose.Types.ObjectId.isValid(value);
+}
+
+function parseObjectId(value, fieldName = 'id') {
+  const str = typeof value === 'string' ? value.trim() : '';
+  if (!isValidObjectId(str)) {
+    const err = new Error(`Invalid ${fieldName}`);
+    err.status = 400;
+    err.exposed = true;
+    throw err;
+  }
+  return str;
+}
+
+function parseEnum(value, allowed, fieldName = 'value') {
+  if (typeof value !== 'string' || !allowed.includes(value)) {
+    const err = new Error(`Invalid ${fieldName}`);
+    err.status = 400;
+    err.exposed = true;
+    throw err;
+  }
+  return value;
+}
+
+function parseSafeString(value, fieldName = 'value', maxLength = 100) {
+  if (typeof value !== 'string') {
+    const err = new Error(`Invalid ${fieldName}`);
+    err.status = 400;
+    err.exposed = true;
+    throw err;
+  }
+  const trimmed = value.trim();
+  if (!trimmed || trimmed.length > maxLength) {
+    const err = new Error(`Invalid ${fieldName}`);
+    err.status = 400;
+    err.exposed = true;
+    throw err;
+  }
+  return trimmed;
+}
+
+function parseDateValue(value, fieldName = 'date') {
+  if (typeof value !== 'string' && !(value instanceof Date) && typeof value !== 'number') {
+    const err = new Error(`Invalid ${fieldName}`);
+    err.status = 400;
+    err.exposed = true;
+    throw err;
+  }
+  const parsed = new Date(value);
+  if (!Number.isFinite(parsed.getTime())) {
+    const err = new Error(`Invalid ${fieldName}`);
+    err.status = 400;
+    err.exposed = true;
+    throw err;
+  }
+  return parsed;
+}
+
 module.exports = {
   escapeRegex,
   sanitizeSort,
@@ -241,6 +310,7 @@ module.exports = {
   parseNonNegativeInt,
   parsePositiveNumber,
   parseNonNegativeNumber,
+  parseBoolean,
   parsePagination,
   safeSpreadsheetCell,
   normalizeMobile,
@@ -249,5 +319,11 @@ module.exports = {
   verifyOTP,
   validatePasswordStrength,
   sanitizeUserForResponse,
+  isValidObjectId,
+  parseObjectId,
+  parseEnum,
+  parseSafeString,
+  parseDateValue,
   DEFAULT_SORT_FIELDS
 };
+

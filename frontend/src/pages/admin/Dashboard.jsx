@@ -3,6 +3,8 @@ import { getDashboardStats, getChartData, getAutoReorder } from '../../services/
 import { Link } from 'react-router-dom';
 import { FiShoppingBag, FiClock, FiTruck, FiXCircle, FiDollarSign, FiUsers, FiPackage, FiAlertTriangle, FiArrowRight, FiRefreshCw, FiCalendar } from 'react-icons/fi';
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, PieChart, Pie, Cell } from 'recharts';
+import { DashboardSkeleton } from '../../components/common/Skeleton';
+import EmptyState from '../../components/common/EmptyState';
 
 const COLORS = ['#10b981', '#34d399', '#f59e0b', '#6366f1'];
 
@@ -23,7 +25,7 @@ export default function Dashboard() {
       .finally(() => setLoading(false));
   }, []);
 
-  if (loading) return <div className="flex justify-center py-20"><div className="animate-spin rounded-full h-12 w-12 border-t-2 border-mint-400"></div></div>;
+  if (loading) return <DashboardSkeleton />;
 
   const statCards = [
     { label: 'Total Orders', value: stats?.totalOrders || 0, icon: <FiShoppingBag />, color: 'from-blue-500 to-indigo-600', link: '/admin/orders' },
@@ -37,16 +39,16 @@ export default function Dashboard() {
   ];
 
   return (
-    <div className="space-y-6 animate-fadeIn">
+    <div className="space-y-6">
       {/* Today */}
-      <div className="bg-gradient-to-r from-navy-850 via-navy-900 to-navy-950 border border-mint-500/30 rounded-2xl p-6 text-white shadow-xl relative overflow-hidden">
+      <div className="bg-gradient-to-r from-navy-850 via-navy-900 to-navy-950 border border-mint-500/30 rounded-2xl p-5 sm:p-6 text-white shadow-xl relative overflow-hidden">
         <div className="absolute -top-10 -right-10 w-40 h-40 bg-mint-500/10 rounded-full blur-2xl pointer-events-none" />
         <h2 className="text-lg font-bold mb-1 text-mint-300">Today's Summary</h2>
-        <div className="flex gap-8 mt-3 flex-wrap items-center">
-          <div><p className="text-3xl font-extrabold text-white">{stats?.todayOrders || 0}</p><p className="text-slate-400 text-sm">Orders Today</p></div>
-          <div><p className="text-3xl font-extrabold text-mint-400">₹{(stats?.todayRevenue || 0).toLocaleString('en-IN')}</p><p className="text-slate-400 text-sm">Revenue Today</p></div>
+        <div className="flex gap-4 sm:gap-8 mt-3 flex-wrap items-center">
+          <div><p className="text-2xl sm:text-3xl font-extrabold text-white tabular-nums">{stats?.todayOrders || 0}</p><p className="text-slate-400 text-sm">Orders Today</p></div>
+          <div><p className="text-2xl sm:text-3xl font-extrabold text-mint-400 tabular-nums">₹{(stats?.todayRevenue || 0).toLocaleString('en-IN')}</p><p className="text-slate-400 text-sm">Revenue Today</p></div>
           
-          <div className="flex gap-3 ml-auto flex-wrap">
+          <div className="flex gap-3 sm:ml-auto flex-wrap">
             {stats?.todayScheduled > 0 && (
               <Link to="/admin/deliveries" className="flex items-center gap-2 bg-mint-500/10 border border-mint-500/30 hover:bg-mint-500/20 transition-colors rounded-xl px-4 py-2">
                 <FiCalendar className="text-mint-400" />
@@ -70,22 +72,47 @@ export default function Dashboard() {
       </div>
 
       {/* Stat Cards */}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-3 sm:gap-4">
         {statCards.map((card, i) => (
-          <Link key={i} to={card.link} className="bg-navy-900 rounded-2xl border border-navy-800 p-5 hover:border-mint-500/40 hover:shadow-xl hover:shadow-mint-500/5 transition-all group">
+          <Link key={i} to={card.link} className="bg-navy-900 rounded-2xl border border-navy-800 p-4 sm:p-5 hover:border-mint-500/40 hover:shadow-xl hover:shadow-mint-500/5 transition-all group">
             <div className={`w-10 h-10 bg-gradient-to-r ${card.color} rounded-xl flex items-center justify-center text-navy-950 font-bold mb-3 group-hover:scale-110 transition-transform shadow-md`}>
               {card.icon}
             </div>
-            <p className="text-2xl font-extrabold text-white">{card.value}</p>
-            <p className="text-sm text-slate-400 mt-1">{card.label}</p>
+            <p className="text-xl sm:text-2xl font-extrabold text-white tabular-nums">{card.value}</p>
+            <p className="text-xs sm:text-sm text-slate-400 mt-1">{card.label}</p>
           </Link>
         ))}
+      </div>
+
+      {/* Quick Operations Shortcuts */}
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+        <Link to="/admin/bill-scanner" className="bg-navy-900 border border-navy-800 hover:border-mint-500/40 rounded-2xl p-4 flex items-center justify-between transition-all group">
+          <div>
+            <p className="text-sm font-bold text-white group-hover:text-mint-400 transition-colors">AI Supplier Bill Scanner</p>
+            <p className="text-xs text-slate-400 mt-0.5">Scan invoices, match catalog &amp; update stock</p>
+          </div>
+          <FiArrowRight className="text-mint-400 w-5 h-5 shrink-0" />
+        </Link>
+        <Link to="/admin/product-requests" className="bg-navy-900 border border-navy-800 hover:border-mint-500/40 rounded-2xl p-4 flex items-center justify-between transition-all group">
+          <div>
+            <p className="text-sm font-bold text-white group-hover:text-mint-400 transition-colors">Customer Product Requests</p>
+            <p className="text-xs text-slate-400 mt-0.5">Review demand, approve ETA &amp; notify customers</p>
+          </div>
+          <FiArrowRight className="text-mint-400 w-5 h-5 shrink-0" />
+        </Link>
+        <Link to="/admin/credit" className="bg-navy-900 border border-navy-800 hover:border-mint-500/40 rounded-2xl p-4 flex items-center justify-between transition-all group">
+          <div>
+            <p className="text-sm font-bold text-white group-hover:text-mint-400 transition-colors">Customer Khata Control</p>
+            <p className="text-xs text-slate-400 mt-0.5">Manage credit balances, settlements &amp; lock/unlock</p>
+          </div>
+          <FiArrowRight className="text-mint-400 w-5 h-5 shrink-0" />
+        </Link>
       </div>
 
       {/* Charts */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         {/* Revenue Chart */}
-        <div className="bg-navy-900 rounded-2xl border border-navy-800 p-6">
+        <div className="bg-navy-900 rounded-2xl border border-navy-800 p-5 sm:p-6">
           <h3 className="font-bold text-white mb-4">Last 7 Days Revenue</h3>
           <ResponsiveContainer width="100%" height={280}>
             <BarChart data={chartData?.last7Days || []}>
@@ -99,7 +126,7 @@ export default function Dashboard() {
         </div>
 
         {/* Customer Types */}
-        <div className="bg-navy-900 rounded-2xl border border-navy-800 p-6">
+        <div className="bg-navy-900 rounded-2xl border border-navy-800 p-5 sm:p-6">
           <h3 className="font-bold text-white mb-4">Customer Types</h3>
           <ResponsiveContainer width="100%" height={280}>
             <PieChart>
@@ -114,47 +141,60 @@ export default function Dashboard() {
       </div>
 
       {/* Recent Orders */}
-      <div className="bg-navy-900 rounded-2xl border border-navy-800 p-6">
+      <div className="bg-navy-900 rounded-2xl border border-navy-800 p-5 sm:p-6">
         <div className="flex items-center justify-between mb-4">
           <h3 className="font-bold text-white">Recent Orders</h3>
           <Link to="/admin/orders" className="text-mint-400 text-sm font-semibold flex items-center gap-1 hover:text-mint-300">View All <FiArrowRight /></Link>
         </div>
-        <div className="admin-desktop-table overflow-x-auto">
-          <table className="w-full text-sm text-slate-300">
-            <thead><tr className="border-b border-navy-800">
-              <th className="text-left py-3 px-4 text-slate-400 font-medium">Order</th>
-              <th className="text-left py-3 px-4 text-slate-400 font-medium">Customer</th>
-              <th className="text-left py-3 px-4 text-slate-400 font-medium">Amount</th>
-              <th className="text-left py-3 px-4 text-slate-400 font-medium">Status</th>
-              <th className="text-left py-3 px-4 text-slate-400 font-medium">Payment</th>
-            </tr></thead>
-            <tbody>
+        {(stats?.recentOrders || []).length === 0 ? (
+          <EmptyState
+            compact
+            icon={<FiShoppingBag className="w-6 h-6" />}
+            title="No recent orders yet"
+            description="Orders placed by customers will appear here for quick tracking."
+            action={{ label: 'Go to Orders', to: '/admin/orders' }}
+            secondaryAction={{ label: 'Add Products', to: '/admin/products' }}
+          />
+        ) : (
+          <>
+            <div className="admin-desktop-table overflow-x-auto">
+              <table className="w-full text-sm text-slate-300">
+                <thead><tr className="border-b border-navy-800">
+                  <th className="text-left py-3 px-4 text-slate-400 font-medium">Order</th>
+                  <th className="text-left py-3 px-4 text-slate-400 font-medium">Customer</th>
+                  <th className="text-left py-3 px-4 text-slate-400 font-medium">Amount</th>
+                  <th className="text-left py-3 px-4 text-slate-400 font-medium">Status</th>
+                  <th className="text-left py-3 px-4 text-slate-400 font-medium">Payment</th>
+                </tr></thead>
+                <tbody>
+                  {(stats?.recentOrders || []).slice(0, 5).map(order => (
+                    <tr key={order._id} className="border-b border-navy-800/60 hover:bg-navy-950/50">
+                      <td className="py-3 px-4 font-semibold text-white">#{order.orderNumber}</td>
+                      <td className="py-3 px-4">{order.user?.name}</td>
+                      <td className="py-3 px-4 font-bold text-mint-400">₹{order.finalAmount}</td>
+                      <td className="py-3 px-4"><span className="px-2.5 py-1 rounded-full text-xs font-semibold capitalize bg-mint-500/10 border border-mint-500/20 text-mint-400">{order.orderStatus?.replace(/_/g, ' ')}</span></td>
+                      <td className="py-3 px-4 capitalize">{order.paymentStatus}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <div className="admin-mobile-order-cards">
               {(stats?.recentOrders || []).slice(0, 5).map(order => (
-                <tr key={order._id} className="border-b border-navy-800/60 hover:bg-navy-950/50">
-                  <td className="py-3 px-4 font-semibold text-white">#{order.orderNumber}</td>
-                  <td className="py-3 px-4">{order.user?.name}</td>
-                  <td className="py-3 px-4 font-bold text-mint-400">₹{order.finalAmount}</td>
-                  <td className="py-3 px-4"><span className="px-2.5 py-1 rounded-full text-xs font-semibold capitalize bg-mint-500/10 border border-mint-500/20 text-mint-400">{order.orderStatus?.replace(/_/g, ' ')}</span></td>
-                  <td className="py-3 px-4 capitalize">{order.paymentStatus}</td>
-                </tr>
+                <Link key={order._id} to="/admin/orders" className="admin-mobile-order-card">
+                  <div>
+                    <p className="font-bold text-white">#{order.orderNumber}</p>
+                    <p className="text-xs text-slate-400 mt-0.5 truncate">{order.user?.name || 'Walk-in customer'}</p>
+                  </div>
+                  <div className="text-right">
+                    <p className="font-bold text-mint-400">₹{order.finalAmount}</p>
+                    <span className="inline-block mt-1 px-2 py-0.5 rounded-full text-[10px] font-bold capitalize bg-mint-500/10 border border-mint-500/20 text-mint-400">{order.orderStatus?.replace(/_/g, ' ')}</span>
+                  </div>
+                </Link>
               ))}
-            </tbody>
-          </table>
-        </div>
-        <div className="admin-mobile-order-cards">
-          {(stats?.recentOrders || []).slice(0, 5).map(order => (
-            <Link key={order._id} to="/admin/orders" className="admin-mobile-order-card">
-              <div>
-                <p className="font-bold text-white">#{order.orderNumber}</p>
-                <p className="text-xs text-slate-400 mt-0.5 truncate">{order.user?.name || 'Walk-in customer'}</p>
-              </div>
-              <div className="text-right">
-                <p className="font-bold text-mint-400">₹{order.finalAmount}</p>
-                <span className="inline-block mt-1 px-2 py-0.5 rounded-full text-[10px] font-bold capitalize bg-mint-500/10 border border-mint-500/20 text-mint-400">{order.orderStatus?.replace(/_/g, ' ')}</span>
-              </div>
-            </Link>
-          ))}
-        </div>
+            </div>
+          </>
+        )}
       </div>
 
       {/* Top Products & Reorder Suggestions */}

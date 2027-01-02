@@ -1,7 +1,8 @@
 const express = require('express');
 const router = express.Router();
-const { protect, authorize } = require('../middleware/auth');
+const { protect, authorize, optionalAuth } = require('../middleware/auth');
 const upload = require('../middleware/upload');
+const { uploadLimiter } = require('../middleware/rateLimiters');
 const {
   getProducts,
   getFeaturedProducts,
@@ -20,13 +21,13 @@ const {
 
 // @route   GET /api/products
 // @desc    Get all products (with filters + sorting)
-// @access  Public
-router.get('/', getProducts);
+// @access  Public (wholesalePrice only returned for authorized roles/business tiers)
+router.get('/', optionalAuth, getProducts);
 
 // @route   GET /api/products/featured
 // @desc    Get featured products
-// @access  Public
-router.get('/featured', getFeaturedProducts);
+// @access  Public (wholesalePrice only returned for authorized roles/business tiers)
+router.get('/featured', optionalAuth, getFeaturedProducts);
 
 // @route   GET /api/products/categories
 // @desc    Get product categories with counts
@@ -41,27 +42,27 @@ router.get('/low-stock', protect, authorize('admin', 'manager'), getLowStockProd
 // @route   POST /api/products/bulk-images
 // @desc    Bulk upload & assign real photographs to multiple products
 // @access  Private/Admin
-router.post('/bulk-images', protect, authorize('admin', 'manager'), upload.array('images', 20), bulkImageUpload);
+router.post('/bulk-images', protect, authorize('admin', 'manager'), uploadLimiter, upload.array('images', 20), bulkImageUpload);
 
 // @route   GET /api/products/:id
 // @desc    Get single product
-// @access  Public
-router.get('/:id', getProductById);
+// @access  Public (wholesalePrice only returned for authorized roles/business tiers)
+router.get('/:id', optionalAuth, getProductById);
 
 // @route   POST /api/products
 // @desc    Create product
 // @access  Private/Admin
-router.post('/', protect, authorize('admin', 'manager'), upload.array('images', 10), createProduct);
+router.post('/', protect, authorize('admin', 'manager'), uploadLimiter, upload.array('images', 10), createProduct);
 
 // @route   PUT /api/products/:id
 // @desc    Update product
 // @access  Private/Admin
-router.put('/:id', protect, authorize('admin', 'manager'), upload.array('images', 10), updateProduct);
+router.put('/:id', protect, authorize('admin', 'manager'), uploadLimiter, upload.array('images', 10), updateProduct);
 
 // @route   POST /api/products/:id/images
 // @desc    Upload & append product image(s)
 // @access  Private/Admin
-router.post('/:id/images', protect, authorize('admin', 'manager'), upload.array('images', 10), uploadProductImages);
+router.post('/:id/images', protect, authorize('admin', 'manager'), uploadLimiter, upload.array('images', 10), uploadProductImages);
 
 // @route   PUT /api/products/:id/images/primary
 // @desc    Set primary product image

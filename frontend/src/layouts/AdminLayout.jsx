@@ -2,11 +2,13 @@ import { Outlet, Link, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { useState, useEffect, Suspense } from 'react';
 import { getNotifications } from '../services/api';
-import { FiHome, FiPackage, FiUsers, FiDollarSign, FiBarChart2, FiBox, FiLogOut, FiMenu, FiArrowLeft, FiBell, FiTruck, FiBookOpen, FiFileText, FiDatabase, FiMap, FiShoppingBag, FiStar, FiCpu, FiUploadCloud } from 'react-icons/fi';
+import { FiHome, FiPackage, FiUsers, FiDollarSign, FiBarChart2, FiBox, FiLogOut, FiMenu, FiArrowLeft, FiBell, FiTruck, FiBookOpen, FiFileText, FiDatabase, FiMap, FiShoppingBag, FiStar, FiCpu, FiUploadCloud, FiInbox } from 'react-icons/fi';
 import logoIcon from '../assets/logo-icon.png';
 import AiBusinessAssistant from '../components/admin/AiBusinessAssistant';
 import DataImportWizard from '../components/admin/DataImportWizard';
 import ThemeToggle from '../components/common/ThemeToggle';
+import PageTransition from '../components/common/PageTransition';
+import { DashboardSkeleton } from '../components/common/Skeleton';
 
 export default function AdminLayout() {
   const { user, logout } = useAuth();
@@ -31,6 +33,8 @@ export default function AdminLayout() {
     { path: '/admin/staff', label: 'Staff & Partners', icon: <FiUsers /> },
     { path: '/admin/products', label: 'Products', icon: <FiPackage /> },
     { path: '/admin/inventory', label: 'Inventory', icon: <FiBox /> },
+    { path: '/admin/bill-scanner', label: 'AI Bill Scanner', icon: <FiUploadCloud /> },
+    { path: '/admin/product-requests', label: 'Product Requests', icon: <FiInbox /> },
     { path: '/admin/reviews', label: 'Reviews', icon: <FiStar /> },
     { path: '/admin/notifications', label: 'Notifications', icon: <FiBell /> },
     { path: '/admin/customers', label: 'Customers', icon: <FiUsers /> },
@@ -43,6 +47,7 @@ export default function AdminLayout() {
   ];
 
   if (user?.role === 'admin') {
+    menuItems.push({ path: '/admin/grahak', label: 'GRAHAK AI', icon: <FiCpu /> });
     menuItems.push({ path: '/admin/backups', label: 'Database Backups', icon: <FiDatabase /> });
   }
 
@@ -61,6 +66,8 @@ export default function AdminLayout() {
             <img
               src={logoIcon}
               alt="Ganesh Trades Logo"
+              width={44}
+              height={44}
               className="w-11 h-11 object-contain drop-shadow-[0_4px_12px_rgba(16,185,129,0.35)] flex-shrink-0"
             />
             <div>
@@ -93,14 +100,14 @@ export default function AdminLayout() {
       {sidebarOpen && <div className="fixed inset-0 bg-navy-950/80 backdrop-blur-sm z-40 lg:hidden" onClick={() => setSidebarOpen(false)} />}
 
       {/* Main */}
-      <div className="flex-1 flex flex-col min-h-screen">
+      <div className="flex-1 flex flex-col min-h-screen min-w-0">
         <header className="sticky top-0 z-30 bg-navy-900/90 backdrop-blur-lg border-b border-navy-800 px-4 sm:px-6 py-4">
           <div className="flex items-center justify-between">
-            <div className="flex items-center gap-4">
-              <button onClick={() => setSidebarOpen(true)} className="lg:hidden p-2 text-slate-300 hover:text-mint-400">
+            <div className="flex items-center gap-4 min-w-0">
+              <button onClick={() => setSidebarOpen(true)} aria-label="Open menu" className="lg:hidden p-2 text-slate-300 hover:text-mint-400">
                 <FiMenu className="w-5 h-5" />
               </button>
-              <h2 className="text-lg font-bold text-white">
+              <h2 className="text-lg font-bold text-white truncate">
                 {menuItems.find(m => isActive(m.path, m.exact))?.label || 'Dashboard'}
               </h2>
             </div>
@@ -129,7 +136,7 @@ export default function AdminLayout() {
                 <span className="hidden md:inline">Ganesh AI</span>
               </button>
 
-              <Link to="/admin/notifications" className="p-2 text-slate-300 hover:text-mint-400 relative">
+              <Link to="/admin/notifications" aria-label="Notifications" className="p-2 text-slate-300 hover:text-mint-400 relative">
                 <FiBell className="w-5 h-5" />
                 {unreadNotifs > 0 && (
                   <span className="absolute top-1 right-1 w-2.5 h-2.5 bg-mint-400 rounded-full animate-pulse shadow-sm shadow-mint-400"></span>
@@ -145,13 +152,11 @@ export default function AdminLayout() {
           </div>
         </header>
 
-        <main className="admin-main flex-1 p-4 sm:p-6 bg-navy-950">
-          <Suspense fallback={
-            <div className="flex items-center justify-center h-64">
-              <div className="animate-spin rounded-full h-12 w-12 border-t-2 border-mint-400"></div>
-            </div>
-          }>
-            <Outlet />
+        <main className="admin-main flex-1 p-4 sm:p-6 bg-navy-950 min-w-0">
+          <Suspense fallback={<DashboardSkeleton />}>
+            <PageTransition>
+              <Outlet />
+            </PageTransition>
           </Suspense>
         </main>
 

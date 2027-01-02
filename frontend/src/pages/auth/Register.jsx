@@ -14,6 +14,7 @@ export default function Register() {
   const [loading, setLoading] = useState(false);
   const [otpSent, setOtpSent] = useState(false);
   const [countdown, setCountdown] = useState(0);
+  const [agreed, setAgreed] = useState(false);
 
   const { loginUser } = useAuth();
   const navigate = useNavigate();
@@ -52,6 +53,10 @@ export default function Register() {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    if (!agreed) {
+      toast.error('Please accept the Terms of Service and Privacy Policy.');
+      return;
+    }
     if (!form.address.lat || !form.address.lng) {
       toast.error('Please detect your location first to verify delivery radius.');
       return;
@@ -149,25 +154,32 @@ export default function Register() {
       <div className="absolute -top-32 -left-32 w-96 h-96 bg-mint-500/10 rounded-full blur-3xl pointer-events-none" />
       <div className="absolute -bottom-32 -right-32 w-96 h-96 bg-navy-800/30 rounded-full blur-3xl pointer-events-none" />
 
-      <div className="w-full max-w-lg animate-fadeIn relative z-10 mt-10">
+      <div className="w-full max-w-lg gt-page-transition relative z-10 mt-10">
         <div className="text-center mb-6">
           <img
             src="/logo.png"
             alt="Ganesh Trades Logo"
+            width={80}
+            height={80}
             className="w-20 h-20 object-contain mx-auto mb-3 drop-shadow-[0_10px_25px_rgba(52,211,153,0.3)] hover:scale-105 transition-transform"
           />
-          <h1 className="text-2xl font-extrabold text-white tracking-tight">Create Account</h1>
-          <p className="text-mint-300/80 mt-1 text-sm">Join Ganesh Trades</p>
+          <h1 className="text-2xl font-extrabold text-slate-900 dark:text-white tracking-tight">Create Account</h1>
+          <p className="text-mint-600 dark:text-mint-300 mt-1 text-sm font-medium">Join Ganesh Trades</p>
         </div>
 
         <div className="bg-navy-900/90 backdrop-blur-xl rounded-3xl p-6 border border-navy-700/80 space-y-4 shadow-2xl relative overflow-hidden">
           
           {/* Quick Sign-Up: Continue with Google */}
           <div className="space-y-2">
-            <label className="block text-xs font-semibold uppercase tracking-wider text-slate-400 text-center">
+            <label className="block text-xs font-semibold uppercase tracking-wider text-slate-600 dark:text-slate-300 text-center">
               Quick Sign-Up
             </label>
             <GoogleSignInButton onSuccess={handleGoogleSuccess} text="Sign up with Google" />
+            <p className="text-[11px] text-center text-slate-600 dark:text-slate-400">
+              By continuing with Google, you agree to our{' '}
+              <Link to="/terms" className="text-mint-600 dark:text-mint-400 font-semibold hover:underline">Terms of Service</Link> and{' '}
+              <Link to="/privacy-policy" className="text-mint-600 dark:text-mint-400 font-semibold hover:underline">Privacy Policy</Link>.
+            </p>
           </div>
 
           {/* Divider */}
@@ -176,7 +188,7 @@ export default function Register() {
               <div className="w-full border-t border-navy-700/80"></div>
             </div>
             <div className="relative flex justify-center text-xs uppercase">
-              <span className="bg-navy-900 px-3 text-slate-400 font-medium">Or register with mobile & password</span>
+              <span className="bg-navy-900 px-3 text-slate-600 dark:text-slate-300 font-medium">Or register with mobile &amp; password</span>
             </div>
           </div>
 
@@ -307,6 +319,20 @@ export default function Register() {
               </div>
             </div>
           )}
+
+          <label className="flex items-start gap-2 text-xs text-slate-400">
+            <input
+              type="checkbox"
+              checked={agreed}
+              onChange={e => setAgreed(e.target.checked)}
+              className="mt-0.5 h-4 w-4 rounded border-navy-700 bg-navy-950 text-mint-500 focus:ring-mint-500"
+            />
+            <span>
+              I agree to the{' '}
+              <Link to="/terms" className="text-mint-400 font-semibold hover:underline">Terms of Service</Link> and{' '}
+              <Link to="/privacy-policy" className="text-mint-400 font-semibold hover:underline">Privacy Policy</Link>.
+            </span>
+          </label>
 
           <button type="submit" disabled={loading || isOutOfRange}
             className={`w-full py-3.5 rounded-xl font-extrabold transition-all shadow-lg text-sm mt-4 disabled:opacity-50 flex justify-center items-center gap-2 ${

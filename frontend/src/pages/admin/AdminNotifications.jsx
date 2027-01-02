@@ -2,6 +2,8 @@ import { useState, useEffect } from 'react';
 import { getNotifications, createNotification, deleteNotification, clearReadNotifications, markAllRead } from '../../services/api';
 import toast from 'react-hot-toast';
 import { FiBell, FiSend, FiTrash2, FiCheckCircle } from 'react-icons/fi';
+import { CardListSkeleton } from '../../components/common/Skeleton';
+import EmptyState from '../../components/common/EmptyState';
 
 const TYPES = ['general', 'promotion', 'new_product', 'payment_reminder', 'order', 'delivery', 'system'];
 const TYPE_COLORS = {
@@ -51,44 +53,57 @@ export default function AdminNotifications() {
   };
 
   const handleClearRead = async () => {
+    const prev = notifications;
+    setNotifications(curr => curr.filter(n => !n.isRead));
     try {
       await clearReadNotifications();
       toast.success('Cleared read notifications');
-      fetchNotifications();
-    } catch { toast.error('Failed to clear'); }
+      fetchNotifications(pagination.page);
+    } catch {
+      setNotifications(prev);
+      toast.error('Failed to clear read notifications');
+    }
   };
 
   const handleMarkAllRead = async () => {
+    const prev = notifications;
+    setNotifications(curr => curr.map(n => ({ ...n, isRead: true })));
     try {
       await markAllRead();
       toast.success('All marked as read');
-      fetchNotifications();
-    } catch { toast.error('Failed'); }
+    } catch {
+      setNotifications(prev);
+      toast.error('Failed to mark all as read');
+    }
   };
 
   const handleDelete = async (id) => {
+    const prev = notifications;
+    setNotifications(curr => curr.filter(n => n._id !== id));
     try {
       await deleteNotification(id);
-      setNotifications(prev => prev.filter(n => n._id !== id));
       toast.success('Deleted');
-    } catch { toast.error('Failed'); }
+    } catch {
+      setNotifications(prev);
+      toast.error('Failed to delete notification');
+    }
   };
 
   return (
-    <div className="animate-fadeIn space-y-6">
+    <div className="space-y-6">
       <div className="flex items-center justify-between flex-wrap gap-4">
         <div>
           <h1 className="text-2xl font-bold text-gray-800">Notification Center</h1>
           <p className="text-sm text-gray-400">Manage and send notifications</p>
         </div>
-        <div className="flex gap-2">
-          <button onClick={handleMarkAllRead} className="px-3 py-2 bg-gray-100 text-gray-600 rounded-lg text-sm font-medium hover:bg-gray-200 transition-all flex items-center gap-1">
+        <div className="flex flex-wrap gap-2">
+          <button type="button" onClick={handleMarkAllRead} className="px-3 py-2 bg-gray-100 text-gray-600 rounded-lg text-sm font-medium hover:bg-gray-200 transition-all flex items-center gap-1 min-h-[2.25rem]">
             <FiCheckCircle className="w-4 h-4" /> Mark All Read
           </button>
-          <button onClick={handleClearRead} className="px-3 py-2 bg-red-50 text-red-600 rounded-lg text-sm font-medium hover:bg-red-100 transition-all flex items-center gap-1">
+          <button type="button" onClick={handleClearRead} className="px-3 py-2 bg-red-50 text-red-600 rounded-lg text-sm font-medium hover:bg-red-100 transition-all flex items-center gap-1 min-h-[2.25rem]">
             <FiTrash2 className="w-4 h-4" /> Clear Read
           </button>
-          <button onClick={() => setShowForm(!showForm)} className="px-4 py-2 bg-primary-600 text-white rounded-lg text-sm font-medium hover:bg-primary-700 transition-all flex items-center gap-1" id="send-notification-btn">
+          <button type="button" onClick={() => setShowForm(!showForm)} className="px-4 py-2 bg-primary-600 text-white rounded-lg text-sm font-medium hover:bg-primary-700 transition-all flex items-center gap-1 min-h-[2.25rem]" id="send-notification-btn">
             <FiSend className="w-4 h-4" /> Send New
           </button>
         </div>
@@ -96,7 +111,7 @@ export default function AdminNotifications() {
 
       {/* Send Notification Form */}
       {showForm && (
-        <form onSubmit={handleSend} className="bg-white rounded-2xl border border-gray-100 p-6 space-y-4 animate-fadeIn">
+        <form onSubmit={handleSend} className="bg-white rounded-2xl border border-gray-100 p-6 space-y-4">
           <h3 className="font-bold text-gray-800">Send Notification</h3>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
@@ -137,8 +152,8 @@ export default function AdminNotifications() {
               </select>
             </div>
           </div>
-          <div className="flex gap-2">
-            <button type="submit" disabled={sending} className="px-6 py-2 bg-primary-600 text-white rounded-lg text-sm font-medium hover:bg-primary-700 disabled:opacity-50 transition-all">
+          <div className="flex flex-wrap gap-2">
+            <button type="submit" disabled={sending} className="px-6 py-2 bg-primary-600 text-white rounded-lg text-sm font-medium hover:bg-primary-700 disabled:opacity-50 transition-all min-w-[165px]">
               {sending ? 'Sending...' : 'Send Notification'}
             </button>
             <button type="button" onClick={() => setShowForm(false)} className="px-4 py-2 text-gray-500 text-sm hover:bg-gray-100 rounded-lg transition-all">Cancel</button>
@@ -148,12 +163,15 @@ export default function AdminNotifications() {
 
       {/* Notifications List */}
       {loading ? (
-        <div className="flex justify-center py-20"><div className="animate-spin rounded-full h-12 w-12 border-t-2 border-primary-500"></div></div>
+        <CardListSkeleton count={4} variant="light" />
       ) : notifications.length === 0 ? (
-        <div className="text-center py-20 text-gray-400">
-          <FiBell className="w-12 h-12 mx-auto text-gray-200 mb-3" />
-          <p>No notifications</p>
-        </div>
+        <EmptyState
+          variant="light"
+          icon={<FiBell />}
+          title="No notifications"
+          description="Send a broadcast alert to customers or admins to keep everyone informed."
+          action={{ label: 'Send New Notification', onClick: () => setShowForm(true), icon: <FiSend /> }}
+        />
       ) : (
         <div className="space-y-2">
           {notifications.map(n => (
@@ -167,22 +185,22 @@ export default function AdminNotifications() {
                   </span>
                   {n.priority === 'high' && <span className="text-[10px] px-1.5 py-0.5 bg-red-100 text-red-600 rounded-full font-bold">HIGH</span>}
                 </div>
-                <p className="text-sm text-gray-500 mt-0.5 truncate">{n.message}</p>
+                <p className="text-sm text-gray-500 mt-0.5 line-clamp-2">{n.message}</p>
                 <div className="flex items-center gap-3 mt-1 text-xs text-gray-400">
                   <span>{new Date(n.createdAt).toLocaleString('en-IN')}</span>
                   {n.recipientRole && <span className="capitalize">→ {n.recipientRole}</span>}
                 </div>
               </div>
-              <button onClick={() => handleDelete(n._id)} className="p-1.5 text-gray-300 hover:text-red-500 transition-colors flex-shrink-0">
+              <button type="button" onClick={() => handleDelete(n._id)} aria-label="Delete notification" className="p-1.5 text-gray-300 hover:text-red-500 transition-colors flex-shrink-0">
                 <FiTrash2 className="w-4 h-4" />
               </button>
             </div>
           ))}
 
           {pagination.pages > 1 && (
-            <div className="flex justify-center gap-2 pt-4">
+            <div className="flex justify-center gap-2 pt-4 flex-wrap">
               {Array.from({ length: pagination.pages }, (_, i) => (
-                <button key={i + 1} onClick={() => fetchNotifications(i + 1)}
+                <button type="button" key={i + 1} onClick={() => fetchNotifications(i + 1)}
                   className={`w-8 h-8 rounded-lg text-sm font-medium transition-all ${pagination.page === i + 1 ? 'bg-primary-600 text-white' : 'bg-gray-100 text-gray-600 hover:bg-gray-200'}`}>
                   {i + 1}
                 </button>

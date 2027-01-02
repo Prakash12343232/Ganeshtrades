@@ -2,6 +2,8 @@ import { useState, useEffect, useCallback } from 'react';
 import { Link } from 'react-router-dom';
 import { getOrders } from '../../services/api';
 import { FiEye, FiPackage, FiCalendar, FiZap, FiClock } from 'react-icons/fi';
+import { CardListSkeleton } from '../../components/common/Skeleton';
+import EmptyState from '../../components/common/EmptyState';
 
 const STATUS_COLORS = {
   pending: 'bg-amber-500/10 text-amber-300 border border-amber-500/30', confirmed: 'bg-blue-500/10 text-blue-300 border border-blue-500/30',
@@ -49,7 +51,7 @@ export default function MyOrders() {
     fetchOrders(page + 1, true);
   };
 
-  if (loading) return <div className="flex justify-center py-20"><div className="animate-spin rounded-full h-12 w-12 border-t-2 border-mint-400"></div></div>;
+  const hasActiveFilter = Boolean(filter || deliveryFilter);
 
   return (
     <div className="animate-fadeIn">
@@ -57,7 +59,7 @@ export default function MyOrders() {
 
       {/* Filters */}
       <div className="space-y-3 mb-6">
-        <div className="flex gap-2 overflow-x-auto pb-2">
+        <div className="flex gap-2 overflow-x-auto pb-2 scrollbar-hide">
           {['', 'pending', 'confirmed', 'processing', 'out_for_delivery', 'delivered', 'cancelled'].map(s => (
             <button key={s} onClick={() => setFilter(s)}
               className={`flex-shrink-0 px-4 py-2 rounded-full text-sm font-medium transition-all ${filter === s ? 'bg-mint-500 text-navy-950 font-bold shadow-md shadow-mint-500/20' : 'bg-navy-900 text-slate-300 border border-navy-800 hover:border-mint-500/30'}`}>
@@ -65,7 +67,7 @@ export default function MyOrders() {
             </button>
           ))}
         </div>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
           {[{ v: '', l: 'All Types', icon: null }, { v: 'instant', l: 'Instant', icon: <FiZap className="w-3 h-3" /> }, { v: 'scheduled', l: 'Scheduled', icon: <FiCalendar className="w-3 h-3" /> }].map(dt => (
             <button key={dt.v} onClick={() => setDeliveryFilter(dt.v)}
               className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-all ${deliveryFilter === dt.v ? 'bg-mint-500/10 text-mint-400 border border-mint-500/30 font-semibold' : 'bg-navy-900 text-slate-400 border border-navy-800'}`}>
@@ -75,10 +77,24 @@ export default function MyOrders() {
         </div>
       </div>
 
-      {orders.length === 0 ? (
-        <div className="text-center py-16 bg-navy-900 rounded-2xl border border-navy-800"><span className="text-5xl mb-4 block">📦</span><p className="text-slate-400">No orders found</p>
-          <Link to="/products" className="inline-block mt-4 px-6 py-3 bg-mint-500 text-navy-950 rounded-xl font-bold hover:bg-mint-400 shadow-lg shadow-mint-500/20">Shop Now</Link>
-        </div>
+      {loading ? (
+        <CardListSkeleton count={4} />
+      ) : orders.length === 0 ? (
+        <EmptyState
+          icon="📦"
+          title="No orders found"
+          description={
+            hasActiveFilter
+              ? 'No orders match your selected status or delivery filter.'
+              : 'You have not placed any orders yet. Explore fresh groceries and wholesale items to get started.'
+          }
+          action={{ label: 'Shop Now', to: '/products' }}
+          secondaryAction={
+            hasActiveFilter
+              ? { label: 'Clear Filters', onClick: () => { setFilter(''); setDeliveryFilter(''); } }
+              : undefined
+          }
+        />
       ) : (
         <div className="space-y-4">
           {orders.map(order => (
@@ -86,13 +102,13 @@ export default function MyOrders() {
               className="block bg-navy-900 rounded-2xl border border-navy-800 p-5 hover:border-mint-500/40 hover:shadow-xl hover:shadow-mint-500/10 transition-all">
               <div className="flex items-center justify-between flex-wrap gap-3">
                 <div className="flex items-center gap-3">
-                  <div className="w-10 h-10 bg-mint-500/10 border border-mint-500/20 rounded-xl flex items-center justify-center text-mint-400"><FiPackage className="w-5 h-5" /></div>
+                  <div className="w-10 h-10 bg-mint-500/10 border border-mint-500/20 rounded-xl flex items-center justify-center text-mint-400 shrink-0"><FiPackage className="w-5 h-5" /></div>
                   <div>
                     <p className="font-semibold text-white">Order #{order.orderNumber}</p>
                     <p className="text-xs text-slate-400">{new Date(order.createdAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })}</p>
                   </div>
                 </div>
-                <div className="flex items-center gap-3">
+                <div className="flex flex-wrap items-center gap-3">
                   {order.deliveryType === 'scheduled' && (
                     <span className="inline-flex items-center gap-1 px-2.5 py-0.5 bg-mint-500/10 border border-mint-500/20 text-mint-400 text-xs font-medium rounded-full">
                       <FiCalendar className="w-3 h-3" /> Scheduled
@@ -128,7 +144,7 @@ export default function MyOrders() {
           <button
             onClick={loadMore}
             disabled={loadingMore}
-            className="px-6 py-2.5 bg-navy-900 border border-mint-500/40 text-mint-400 rounded-xl text-sm font-semibold hover:bg-mint-500/10 disabled:opacity-50 transition-all"
+            className="min-w-[160px] px-6 py-2.5 bg-navy-900 border border-mint-500/40 text-mint-400 rounded-xl text-sm font-semibold hover:bg-mint-500/10 disabled:opacity-50 transition-all"
           >
             {loadingMore ? 'Loading...' : 'Load More Orders'}
           </button>

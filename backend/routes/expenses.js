@@ -3,10 +3,11 @@ const router = express.Router();
 const Expense = require('../models/Expense');
 const { protect, authorize } = require('../middleware/auth');
 const { createAuditLog } = require('../utils/auditLogger');
-const { pickFields, parsePositiveNumber, parsePagination } = require('../utils/security');
+const { pickFields, parsePositiveNumber, parsePagination, parseObjectId, parseEnum, parseDateValue } = require('../utils/security');
 const { clientErrorMessage } = require('../utils/errors');
 
 const EXPENSE_FIELDS = ['category', 'amount', 'date', 'description', 'receiptUrl'];
+const EXPENSE_CATEGORIES = ['electricity', 'salary', 'transport', 'maintenance', 'miscellaneous', 'supplies'];
 
 router.use(protect, authorize('admin', 'manager'));
 
@@ -15,6 +16,12 @@ router.post('/', async (req, res) => {
   try {
     const expenseData = pickFields(req.body, EXPENSE_FIELDS);
     expenseData.amount = parsePositiveNumber(expenseData.amount, 'amount');
+    if (expenseData.category !== undefined) {
+      expenseData.category = parseEnum(expenseData.category, EXPENSE_CATEGORIES, 'category');
+    }
+    if (expenseData.date !== undefined) {
+      expenseData.date = parseDateValue(expenseData.date, 'date');
+    }
     const expense = await Expense.create({
       ...expenseData,
       loggedBy: req.user._id
@@ -24,7 +31,7 @@ router.post('/', async (req, res) => {
     res.status(201).json({ success: true, data: expense });
   } catch (error) {
     console.error('❌ expenses error:', error);
-    res.status(400).json({ success: false, message: clientErrorMessage(error) });
+    res.status(error.status || 400).json({ success: false, message: clientErrorMessage(error) });
   }
 });
 
@@ -35,9 +42,11 @@ router.get('/', async (req, res) => {
     const paging = parsePagination(page, limit, 100);
     const query = {};
     
-    if (category) query.category = category;
-    if (startDate && endDate) {
-      query.date = { $gte: new Date(startDate), $lte: new Date(endDate) };
+    if (category) query.category = parseEnum(category, EXPENSE_CATEGORIES, 'category');
+    if (startDate || endDate) {
+      query.date = {};
+      if (startDate) query.date.$gte = parseDateValue(startDate, 'startDate');
+      if (endDate) query.date.$lte = parseDateValue(endDate, 'endDate');
     }
 
     const total = await Expense.countDocuments(query);
@@ -50,23 +59,30 @@ router.get('/', async (req, res) => {
     res.json({ success: true, data: expenses, pagination: { total, page: paging.page, pages: Math.ceil(total / paging.limit) } });
   } catch (error) {
     console.error('❌ expenses error:', error);
-    res.status(500).json({ success: false, message: clientErrorMessage(error) });
+    res.status(error.status || 500).json({ success: false, message: clientErrorMessage(error) });
   }
 });
 
 // PUT /api/expenses/:id
 router.put('/:id', async (req, res) => {
   try {
-    const existing = await Expense.findById(req.params.id);
+    const expenseId = parseObjectId(req.params.id, 'expenseId');
+    const existing = await Expense.findById(expenseId);
     if (!existing) return res.status(404).json({ success: false, message: 'Expense not found' });
 
     const expenseData = pickFields(req.body, EXPENSE_FIELDS);
     if (expenseData.amount !== undefined) {
       expenseData.amount = parsePositiveNumber(expenseData.amount, 'amount');
     }
+    if (expenseData.category !== undefined) {
+      expenseData.category = parseEnum(expenseData.category, EXPENSE_CATEGORIES, 'category');
+    }
+    if (expenseData.date !== undefined) {
+      expenseData.date = parseDateValue(expenseData.date, 'date');
+    }
 
     const expense = await Expense.findByIdAndUpdate(
-      req.params.id,
+      expenseId,
       expenseData,
       { new: true, runValidators: true }
     ).populate('loggedBy', 'name');
@@ -75,21 +91,22 @@ router.put('/:id', async (req, res) => {
     res.json({ success: true, message: 'Expense updated', data: expense });
   } catch (error) {
     console.error('❌ expenses error:', error);
-    res.status(400).json({ success: false, message: clientErrorMessage(error) });
+    res.status(error.status || 400).json({ success: false, message: clientErrorMessage(error) });
   }
 });
 
 // DELETE /api/expenses/:id
 router.delete('/:id', authorize('admin', 'manager'), async (req, res) => {
   try {
-    const expense = await Expense.findByIdAndDelete(req.params.id);
+    const expenseId = parseObjectId(req.params.id, 'expenseId');
+    const expense = await Expense.findByIdAndDelete(expenseId);
     if (!expense) return res.status(404).json({ success: false, message: 'Expense not found' });
     
-    await createAuditLog(req.user._id, 'expense_delete', 'expense', req.params.id, { amount: expense.amount }, req);
+    await createAuditLog(req.user._id, 'expense_delete', 'expense', expenseId, { amount: expense.amount }, req);
     res.json({ success: true, message: 'Expense deleted' });
   } catch (error) {
     console.error('❌ expenses error:', error);
-    res.status(500).json({ success: false, message: clientErrorMessage(error) });
+    res.status(error.status || 500).json({ success: false, message: clientErrorMessage(error) });
   }
 });
 

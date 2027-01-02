@@ -2,18 +2,60 @@ import { useEffect, useRef, useState, useCallback } from 'react';
 import { googleLogin, googleLink, getGoogleConfig } from '../services/api';
 import toast from 'react-hot-toast';
 
-export default function GoogleSignInButton({ 
-  onSuccess, 
-  onError, 
-  text = 'Continue with Google', 
+const detectDarkTheme = () => {
+  if (typeof document === 'undefined') return true;
+  const { classList } = document.documentElement;
+  if (classList.contains('light') || classList.contains('theme-fresh') || classList.contains('theme-royal') || classList.contains('theme-warm')) {
+    return false;
+  }
+  return true;
+};
+
+export default function GoogleSignInButton({
+  onSuccess,
+  onError,
+  text = 'Continue with Google',
   disabled = false,
   mode = 'login' // 'login' or 'link'
 }) {
+  const containerRef = useRef(null);
   const buttonRef = useRef(null);
   const [loading, setLoading] = useState(false);
   const [clientId, setClientId] = useState('');
   const [isConfigured, setIsConfigured] = useState(false);
   const [gisLoaded, setGisLoaded] = useState(Boolean(window.google?.accounts?.id));
+  const [isDarkTheme, setIsDarkTheme] = useState(detectDarkTheme);
+  const [buttonWidth, setButtonWidth] = useState(340);
+
+  // Sync with active theme class on <html> without requiring ThemeProvider in isolated tests
+  useEffect(() => {
+    setIsDarkTheme(detectDarkTheme());
+    if (typeof MutationObserver === 'undefined') return undefined;
+    const observer = new MutationObserver(() => {
+      setIsDarkTheme(detectDarkTheme());
+    });
+    observer.observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
+    return () => observer.disconnect();
+  }, []);
+
+  // Keep GIS button width responsive across mobile (390px) and desktop viewports
+  useEffect(() => {
+    const updateWidth = () => {
+      const measured = containerRef.current?.clientWidth;
+      if (measured && measured > 0) {
+        const clamped = Math.max(220, Math.min(380, Math.floor(measured)));
+        setButtonWidth((prev) => (Math.abs(prev - clamped) >= 8 ? clamped : prev));
+      }
+    };
+    updateWidth();
+    if (typeof ResizeObserver !== 'undefined' && containerRef.current) {
+      const ro = new ResizeObserver(updateWidth);
+      ro.observe(containerRef.current);
+      return () => ro.disconnect();
+    }
+    window.addEventListener('resize', updateWidth);
+    return () => window.removeEventListener('resize', updateWidth);
+  }, []);
 
   // Backend GOOGLE_CLIENT_ID is authoritative (must match token audience verification)
   useEffect(() => {
@@ -108,18 +150,18 @@ export default function GoogleSignInButton({
       buttonRef.current.innerHTML = '';
 
       window.google.accounts.id.renderButton(buttonRef.current, {
-        theme: 'filled_black',
+        theme: isDarkTheme ? 'filled_black' : 'outline',
         size: 'large',
         type: 'standard',
-        shape: 'pill',
+        shape: 'rectangular',
         text: 'continue_with',
         logo_alignment: 'left',
-        width: 380
+        width: buttonWidth
       });
     } catch (err) {
       console.warn('GIS button render error:', err);
     }
-  }, [gisLoaded, clientId, handleCredentialResponse]);
+  }, [gisLoaded, clientId, isDarkTheme, buttonWidth, handleCredentialResponse]);
 
   const handleCustomClick = () => {
     if (!isConfigured || !clientId) {
@@ -148,23 +190,24 @@ export default function GoogleSignInButton({
   };
 
   return (
-    <div className="w-full flex flex-col items-center">
-      {/* Official GIS container */}
-      <div 
-        ref={buttonRef} 
-        className={`w-full flex justify-center transition-all ${loading ? 'opacity-50 pointer-events-none' : ''}`}
-        style={{ minHeight: '44px' }}
+    <div ref={containerRef} className="w-full flex flex-col items-center">
+      {/* Official GIS container: colorScheme: 'light' prevents Chromium from painting
+          an opaque white canvas backdrop behind the cross-origin GIS iframe in dark mode. */}
+      <div
+        ref={buttonRef}
+        className={`w-full flex justify-center rounded-xl overflow-hidden transition-all ${loading ? 'opacity-50 pointer-events-none' : ''}`}
+        style={{ minHeight: '44px', colorScheme: 'light' }}
       >
         {/* Fallback button rendered if GIS hasn't completed DOM render */}
         <button
           type="button"
           onClick={handleCustomClick}
           disabled={disabled || loading}
-          className="w-full py-3 px-4 bg-navy-950 hover:bg-navy-850 active:scale-[0.99] border border-navy-700/80 hover:border-mint-500/50 rounded-2xl flex items-center justify-center gap-3 text-slate-100 font-semibold shadow-lg shadow-navy-950/50 transition-all disabled:opacity-50 cursor-pointer"
+          className="w-full py-3 px-4 bg-slate-100 dark:bg-navy-950 hover:bg-slate-200 dark:hover:bg-navy-850 active:scale-[0.99] border border-slate-300 dark:border-navy-700/80 hover:border-mint-500/50 rounded-xl flex items-center justify-center gap-3 text-slate-900 dark:text-slate-100 font-semibold shadow-sm dark:shadow-lg dark:shadow-navy-950/50 transition-all disabled:opacity-50 cursor-pointer"
         >
           {loading ? (
             <span className="flex items-center gap-2">
-              <span className="animate-spin rounded-full h-4 w-4 border-2 border-mint-400 border-t-transparent"></span>
+              <span className="animate-spin rounded-full h-4 w-4 border-2 border-mint-500 dark:border-mint-400 border-t-transparent"></span>
               Authenticating with Google...
             </span>
           ) : (
@@ -195,7 +238,7 @@ export default function GoogleSignInButton({
       </div>
 
       {!isConfigured && (
-        <p className="text-[11px] text-amber-400/80 mt-2 text-center">
+        <p className="text-[11px] text-amber-700 dark:text-amber-300 mt-2 text-center">
           ℹ️ Google OAuth setup pending. Password sign-in is active below.
         </p>
       )}

@@ -19,6 +19,32 @@ const backupSchema = new mongoose.Schema({
     type: Number,
     default: 0
   },
+  storageProvider: {
+    type: String,
+    enum: ['gridfs', 'local'],
+    default: 'gridfs'
+  },
+  fileId: {
+    type: mongoose.Schema.Types.ObjectId,
+    default: null
+  },
+  checksum: {
+    type: String,
+    default: null
+  },
+  documentCount: {
+    type: Number,
+    default: 0
+  },
+  verifiedAt: {
+    type: Date,
+    default: null
+  },
+  verificationStatus: {
+    type: String,
+    enum: ['unverified', 'verified', 'corrupted'],
+    default: 'unverified'
+  },
   error: {
     type: String
   }

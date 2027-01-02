@@ -3,6 +3,7 @@ const router = express.Router();
 const multer = require('multer');
 const path = require('path');
 const { protect, authorize } = require('../middleware/auth');
+const { importLimiter } = require('../middleware/rateLimiters');
 const {
   parseSpreadsheetBuffer,
   previewProducts,
@@ -14,6 +15,7 @@ const {
   generateTemplate
 } = require('../services/bulkImportService');
 const { clientErrorMessage } = require('../utils/errors');
+const { invalidateCache } = require('../utils/cache');
 
 // Memory storage for spreadsheet uploads (max 10MB)
 const uploadDoc = multer({
@@ -29,7 +31,7 @@ const uploadDoc = multer({
 });
 
 // All import routes are protected for store management (admin & manager)
-router.use(protect, authorize('admin', 'manager'));
+router.use(protect, authorize('admin', 'manager'), importLimiter);
 
 /**
  * @route   GET /api/import/template/:type
@@ -112,6 +114,7 @@ router.post('/products/commit', async (req, res) => {
       req
     });
 
+    await invalidateCache('products', 'dashboard');
     res.json(result);
   } catch (error) {
     console.error('❌ Products commit error:', error);
@@ -166,6 +169,7 @@ router.post('/customers/commit', async (req, res) => {
       req
     });
 
+    await invalidateCache('dashboard');
     res.json(result);
   } catch (error) {
     console.error('❌ Customers commit error:', error);
@@ -219,6 +223,7 @@ router.post('/inventory/commit', async (req, res) => {
       req
     });
 
+    await invalidateCache('products', 'dashboard');
     res.json(result);
   } catch (error) {
     console.error('❌ Inventory commit error:', error);

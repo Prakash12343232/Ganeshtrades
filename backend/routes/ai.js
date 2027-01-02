@@ -1,11 +1,12 @@
 const express = require('express');
 const router = express.Router();
 const { protect, authorize } = require('../middleware/auth');
+const { aiLimiter } = require('../middleware/rateLimiters');
 const { getBusinessSnapshot, answerBusinessQuestion } = require('../services/aiAssistantService');
 const { clientErrorMessage } = require('../utils/errors');
 
 // Assistant endpoints are restricted to authenticated store admins and managers
-router.use(protect, authorize('admin', 'manager'));
+router.use(protect, authorize('admin', 'manager'), aiLimiter);
 
 /**
  * @route   GET /api/ai/snapshot

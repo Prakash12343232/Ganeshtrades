@@ -1,6 +1,17 @@
 const https = require('https');
 const querystring = require('querystring');
 const axios = require('axios');
+const { getCircuitBreaker, CircuitOpenError } = require('./circuitBreaker');
+
+const fast2SmsBreaker = getCircuitBreaker('fast2sms', {
+  failureThreshold: 5,
+  resetTimeoutMs: 30000
+});
+
+const twilioBreaker = getCircuitBreaker('twilio', {
+  failureThreshold: 5,
+  resetTimeoutMs: 30000
+});
 
 /**
  * Mask mobile number for secure logging (e.g. 9876543210 -> 98****3210)
@@ -69,13 +80,15 @@ async function sendViaFast2SMS(mobile, otpCode, maskedMobile) {
   console.log(`[SMS FAST2SMS] Initiating OTP dispatch to ${maskedMobile} using route '${payload.route}'`);
 
   try {
-    const response = await axios.post('https://www.fast2sms.com/dev/bulkV2', payload, {
-      headers: {
-        authorization: apiKey,
-        'Content-Type': 'application/json'
-      },
-      timeout: 10000
-    });
+    const response = await fast2SmsBreaker.execute(() =>
+      axios.post('https://www.fast2sms.com/dev/bulkV2', payload, {
+        headers: {
+          authorization: apiKey,
+          'Content-Type': 'application/json'
+        },
+        timeout: 10000
+      })
+    );
 
     const data = response.data;
     const isSuccess = data && (data.return === true || data.status_code === 200);
@@ -102,6 +115,16 @@ async function sendViaFast2SMS(mobile, otpCode, maskedMobile) {
       maskedMobile
     };
   } catch (err) {
+    if (err instanceof CircuitOpenError) {
+      return {
+        smsSent: false,
+        smsProvider: 'FAST2SMS',
+        error: err.message,
+        unconfigured: false,
+        circuitOpen: true,
+        maskedMobile
+      };
+    }
     let errMsg = 'Fast2SMS network error';
     if (err.code === 'ECONNABORTED' || (err.message && err.message.includes('timeout'))) {
       errMsg = 'Fast2SMS HTTP request timed out after 10 seconds';
@@ -152,7 +175,7 @@ async function sendViaTwilio(mobile, otpCode, maskedMobile) {
   console.log(`[SMS TWILIO] Initiating OTP dispatch to ${maskedMobile}`);
 
   try {
-    await new Promise((resolve, reject) => {
+    await twilioBreaker.execute(() => new Promise((resolve, reject) => {
       const req = https.request({
         hostname: 'api.twilio.com',
         path: `/2010-04-01/Accounts/${accountSid}/Messages.json`,
@@ -173,9 +196,10 @@ async function sendViaTwilio(mobile, otpCode, maskedMobile) {
               console.log(`[SMS TWILIO SUCCESS] OTP dispatched to ${maskedMobile}. SID: ${parsed.sid}, Status: ${parsed.status}`);
               resolve();
             } else {
-              const err = parsed.message || `HTTP ${res.statusCode}`;
+              const err = new Error(parsed.message || `HTTP ${res.statusCode}`);
+              err.statusCode = res.statusCode;
               console.error(`[SMS TWILIO FAILURE] Provider response error for ${maskedMobile}:`, parsed);
-              reject(new Error(err));
+              reject(err);
             }
           } catch (e) {
             reject(new Error(`Failed to parse Twilio response: ${e.message}`));
@@ -191,7 +215,7 @@ async function sendViaTwilio(mobile, otpCode, maskedMobile) {
 
       req.write(postData);
       req.end();
-    });
+    }));
 
     return {
       smsSent: true,
@@ -207,6 +231,7 @@ async function sendViaTwilio(mobile, otpCode, maskedMobile) {
       smsProvider: 'TWILIO',
       error: err.message,
       unconfigured: false,
+      circuitOpen: err instanceof CircuitOpenError,
       maskedMobile
     };
   }
@@ -223,10 +248,6 @@ async function sendOtpSms(mobile, otpCode) {
   const maskedMobile = maskMobile(mobile);
   const preferredProvider = (process.env.SMS_PROVIDER || '').trim().toLowerCase();
 
-  // Determine provider:
-  // 1. If explicitly set to 'fast2sms', use Fast2SMS
-  // 2. If explicitly set to 'twilio', use Twilio
-  // 3. Otherwise: prefer Fast2SMS if configured, else Twilio if configured
   if (preferredProvider === 'fast2sms' || (!preferredProvider && isFast2SmsConfigured())) {
     if (isFast2SmsConfigured()) {
       return await sendViaFast2SMS(mobile, otpCode, maskedMobile);
@@ -255,7 +276,6 @@ async function sendOtpSms(mobile, otpCode) {
     }
   }
 
-  // If we reach here, neither gateway is configured:
   if (process.env.NODE_ENV === 'production') {
     const errorMsg = 'No SMS Gateway API keys configured (FAST2SMS_API_KEY or Twilio credentials)';
     console.error(`[SMS PRODUCTION ERROR] ${errorMsg} for ${maskedMobile}. Cannot deliver SMS in production.`);
@@ -268,7 +288,6 @@ async function sendOtpSms(mobile, otpCode) {
     };
   }
 
-  // Development/Test simulated fallback:
   console.log(`[SMS DEV LOG] OTP for ${maskedMobile}: ${otpCode} (dev mock — no SMS gateway configured)`);
   return {
     smsSent: true,

@@ -137,7 +137,7 @@ describe('Phase 1 — Staff Profile Management', () => {
   });
 
   afterEach(async () => {
-    await User.deleteMany({ mobile: { $in: ['9200000001', '9200000002', '9200000010', '9200000011'] } });
+    await User.deleteMany({ mobile: { $in: ['9200000001', '9200000002', '9200000010', '9200000011', '9200000012'] } });
     await StaffProfile.deleteMany({ createdBy: { $in: [adminUser._id, managerUser._id] } });
   });
 
@@ -178,6 +178,51 @@ describe('Phase 1 — Staff Profile Management', () => {
       .set('Authorization', `Bearer ${adminToken}`)
       .send({ name: 'X', mobile: '9200000098', password: 'short' });
     expect(res.status).toBe(400);
+  });
+
+  test('normalizes mobile numbers and the new staff can log in', async () => {
+    const createRes = await request(app)
+      .post('/api/staff')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ name: 'Rider D', mobile: '+91 92000 00012', password: 'password123', category: 'delivery', engagementType: 'internal' });
+
+    expect(createRes.status).toBe(201);
+    expect(createRes.body.data.user.mobile).toBe('9200000012');
+
+    const loginRes = await request(app)
+      .post('/api/auth/login')
+      .send({ mobile: '9200000012', password: 'password123', useOtp: false });
+
+    expect(loginRes.status).toBe(200);
+    expect(loginRes.body.user.role).toBe('staff');
+    expect(loginRes.body.token).toBeTruthy();
+  });
+
+  test('rejects an invalid mobile number with a clear message', async () => {
+    const res = await request(app)
+      .post('/api/staff')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ name: 'Rider E', mobile: '12345', password: 'password123' });
+    expect(res.status).toBe(400);
+    expect(res.body.message).toMatch(/valid 10-digit/i);
+  });
+
+  test('rejects a mobile number already used by an account', async () => {
+    const res = await request(app)
+      .post('/api/staff')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ name: 'Rider F', mobile: '9200000001', password: 'password123' });
+    expect(res.status).toBe(400);
+    expect(res.body.message).toMatch(/already registered/i);
+  });
+
+  test('requires a mobile number so staff can log in', async () => {
+    const res = await request(app)
+      .post('/api/staff')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ name: 'Rider G', email: 'rider.g@example.com', password: 'password123' });
+    expect(res.status).toBe(400);
+    expect(res.body.message).toMatch(/mobile number is required/i);
   });
 
   test('admin can list staff', async () => {

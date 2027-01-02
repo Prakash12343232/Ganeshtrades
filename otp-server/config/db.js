@@ -1,5 +1,16 @@
 const mongoose = require('mongoose');
 
+const OTP_DB_QUERY_TIMEOUT_MS = Math.max(500, Number(process.env.DB_QUERY_TIMEOUT_MS) || 8000);
+mongoose.plugin((schema) => {
+  for (const op of ['find', 'findOne', 'findOneAndUpdate', 'countDocuments', 'updateOne', 'deleteOne', 'deleteMany']) {
+    schema.pre(op, function applyOtpDbTimeout() {
+      if (typeof this.getOptions === 'function' && this.getOptions().maxTimeMS === undefined) {
+        this.maxTimeMS(OTP_DB_QUERY_TIMEOUT_MS);
+      }
+    });
+  }
+});
+
 let isConnected = false;
 
 const connectDB = async () => {
@@ -21,7 +32,9 @@ const connectDB = async () => {
 
   try {
     const conn = await mongoose.connect(mongoURI, {
-      serverSelectionTimeoutMS: 5000
+      serverSelectionTimeoutMS: 5000,
+      connectTimeoutMS: 10000,
+      socketTimeoutMS: 20000
     });
     isConnected = true;
     console.log(`✅ [DB CONNECTED] MongoDB connected: ${conn.connection.host}`);

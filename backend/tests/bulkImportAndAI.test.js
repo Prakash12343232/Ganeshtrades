@@ -307,5 +307,38 @@ describe('Bulk Import & Ganesh AI Assistant API', () => {
 
       expect(res.status).toBe(401);
     });
+
+    it('sends GEMINI_API_KEY via x-goog-api-key header rather than URL query parameter', async () => {
+      const prevKey = process.env.GEMINI_API_KEY;
+      const prevFetch = global.fetch;
+      process.env.GEMINI_API_KEY = 'test-gemini-secret-key';
+      const fetchSpy = jest.fn().mockResolvedValue({
+        ok: true,
+        json: async () => ({
+          candidates: [{ content: { parts: [{ text: 'AI sales summary ready.' }] } }]
+        })
+      });
+      global.fetch = fetchSpy;
+
+      try {
+        const res = await request(app)
+          .post('/api/ai/assistant')
+          .set('Authorization', `Bearer ${adminToken}`)
+          .send({ query: "What are today's orders?" });
+
+        expect(res.status).toBe(200);
+        expect(res.body.aiPowered).toBe(true);
+        expect(res.body.answer).toBe('AI sales summary ready.');
+        expect(fetchSpy).toHaveBeenCalledTimes(1);
+        const [calledUrl, calledOpts] = fetchSpy.mock.calls[0];
+        expect(calledUrl).toBe('https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent');
+        expect(calledUrl).not.toContain('key=');
+        expect(calledOpts.headers['x-goog-api-key']).toBe('test-gemini-secret-key');
+      } finally {
+        global.fetch = prevFetch;
+        if (prevKey === undefined) delete process.env.GEMINI_API_KEY;
+        else process.env.GEMINI_API_KEY = prevKey;
+      }
+    });
   });
 });

@@ -245,7 +245,7 @@ export default function ProductImageUploader({ productId, existingImages = [], p
           <div className="grid grid-cols-3 sm:grid-cols-4 gap-3">
             {previews.map((item, idx) => (
               <div key={idx} className="relative group rounded-xl overflow-hidden border border-navy-700 bg-navy-900 shadow-sm">
-                <img src={item.url} alt={item.name} className="h-20 w-full object-cover" />
+                <img src={item.url} alt={item.name} loading="lazy" className="h-20 w-full object-cover" />
                 <button
                   type="button"
                   onClick={() => handleRemovePreview(idx)}

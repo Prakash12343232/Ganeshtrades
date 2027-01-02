@@ -1,14 +1,18 @@
 import { useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
-import { updateProfile, changePassword, checkServiceability } from '../../services/api';
+import { updateProfile, changePassword, checkServiceability, deleteAccount } from '../../services/api';
 import GoogleSignInButton from '../../components/GoogleSignInButton';
 import toast from 'react-hot-toast';
-import { FiMapPin, FiLock, FiSave, FiCrosshair, FiNavigation, FiCheckCircle, FiXCircle } from 'react-icons/fi';
+import { FiMapPin, FiLock, FiSave, FiCrosshair, FiNavigation, FiCheckCircle, FiXCircle, FiAlertTriangle, FiTrash2 } from 'react-icons/fi';
 
 export default function Profile() {
-  const { user, updateUser } = useAuth();
+  const { user, updateUser, logout } = useAuth();
+  const navigate = useNavigate();
   const [form, setForm] = useState({
     name: user?.name || '', email: user?.email || '',
+    whatsappConsent: Boolean(user?.whatsappConsent),
+    whatsappNumber: user?.whatsappNumber || user?.mobile || '',
     address: {
       street: user?.address?.street || '', area: user?.address?.area || '',
       city: user?.address?.city || '', pincode: user?.address?.pincode || '',
@@ -20,6 +24,9 @@ export default function Profile() {
   const [tab, setTab] = useState('profile');
   const [locating, setLocating] = useState(false);
   const [serviceInfo, setServiceInfo] = useState(null);
+  const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
+  const [deleteConfirmText, setDeleteConfirmText] = useState('');
+  const [deleting, setDeleting] = useState(false);
   const [locationStatus, setLocationStatus] = useState(
     user?.address?.lat ? `Location set (${user?.distanceFromShop || 0} KM from shop)` : ''
   );
@@ -90,6 +97,21 @@ export default function Profile() {
     } catch (err) { toast.error(err.response?.data?.message || 'Failed'); }
   };
 
+  const handleDeleteAccount = async () => {
+    if (deleteConfirmText !== 'DELETE') return;
+    setDeleting(true);
+    try {
+      await deleteAccount();
+      toast.success('Your account has been deleted.');
+      await logout();
+      navigate('/');
+    } catch (err) {
+      toast.error(err.response?.data?.message || 'Failed to delete account');
+    } finally {
+      setDeleting(false);
+    }
+  };
+
   const TYPE_LABELS = { public: '👤 Public Customer', hotel: '🏨 Hotel Customer', pg_hostel: '🏠 PG/Hostel' };
   const isOutOfRange = serviceInfo && !serviceInfo.serviceable;
 
@@ -108,7 +130,7 @@ export default function Profile() {
             <span className="inline-block mt-1 px-3 py-0.5 bg-mint-500/10 border border-mint-500/30 text-mint-300 rounded-full text-xs font-semibold">{TYPE_LABELS[user?.customerType]}</span>
           </div>
         </div>
-        <div className="mt-6 grid grid-cols-4 gap-3 text-center relative z-10">
+        <div className="mt-6 grid grid-cols-2 sm:grid-cols-4 gap-3 text-center relative z-10">
           <div className="bg-navy-950/60 border border-navy-800 rounded-xl p-3"><p className="text-xl font-bold text-white">{user?.totalOrders || 0}</p><p className="text-xs text-slate-400">Orders</p></div>
           <div className="bg-navy-950/60 border border-navy-800 rounded-xl p-3"><p className="text-xl font-bold text-mint-400">₹{user?.totalSpent || 0}</p><p className="text-xs text-slate-400">Spent</p></div>
           <div className="bg-navy-950/60 border border-navy-800 rounded-xl p-3"><p className="text-xl font-bold text-amber-300">₹{user?.pendingAmount || 0}</p><p className="text-xs text-slate-400">Pending</p></div>
@@ -119,14 +141,51 @@ export default function Profile() {
         </div>
       </div>
 
+      {/* Khata Account Status Card */}
+      <div className={`rounded-2xl border p-4 mb-6 ${
+        user?.khataLocked
+          ? 'bg-rose-950/30 border-rose-500/40'
+          : 'bg-navy-900 border-navy-800'
+      }`}>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <div className="flex items-center gap-2">
+              <span className="text-sm font-bold text-white">📖 Khata (Credit) Account Status</span>
+              <span className={`px-2.5 py-0.5 rounded-full text-xs font-bold ${
+                user?.khataLocked
+                  ? 'bg-rose-500/20 text-rose-300 border border-rose-500/40'
+                  : 'bg-mint-500/20 text-mint-300 border border-mint-500/40'
+              }`}>
+                {user?.khataLocked ? '🔒 Locked' : '🔓 Unlocked'}
+              </span>
+            </div>
+            {user?.khataLocked ? (
+              <p className="text-xs text-rose-300 mt-1">
+                Credit orders are paused.{user?.khataLockReason ? ` Reason: ${user.khataLockReason}.` : ''} You can still view past invoices and order via UPI/Card or COD.
+              </p>
+            ) : (
+              <p className="text-xs text-slate-400 mt-1">
+                {Number(user?.creditLimit) > 0
+                  ? `Credit Limit: ₹${Number(user.creditLimit).toLocaleString('en-IN')} · Used: ₹${Number(user.creditBalance || 0).toLocaleString('en-IN')} · Available: ₹${Math.max(0, Number(user.creditLimit || 0) - Number(user.creditBalance || 0)).toLocaleString('en-IN')}`
+                  : 'Khata credit facility is not enabled yet. Contact admin to request a credit limit.'}
+              </p>
+            )}
+          </div>
+          <div className="text-right text-xs text-slate-300">
+            <p className="text-slate-400">Khata Balance</p>
+            <p className="text-base font-bold text-amber-300">₹{Number(user?.creditBalance || 0).toLocaleString('en-IN')}</p>
+          </div>
+        </div>
+      </div>
+
       {/* Tabs */}
-      <div className="flex gap-2 mb-6">
+      <div className="flex flex-wrap gap-2 mb-6">
         <button onClick={() => setTab('profile')} className={`px-4 py-2 rounded-xl text-sm font-semibold transition-all ${tab === 'profile' ? 'bg-mint-500 text-navy-950 shadow-lg shadow-mint-500/20' : 'bg-navy-900 text-slate-300 border border-navy-800 hover:border-mint-500/30'}`}>Edit Profile</button>
         <button onClick={() => setTab('security')} className={`px-4 py-2 rounded-xl text-sm font-semibold transition-all ${tab === 'security' ? 'bg-mint-500 text-navy-950 shadow-lg shadow-mint-500/20' : 'bg-navy-900 text-slate-300 border border-navy-800 hover:border-mint-500/30'}`}>Security & Accounts</button>
       </div>
 
       {tab === 'profile' ? (
-        <form onSubmit={handleProfile} className="bg-navy-900 rounded-2xl border border-navy-800 p-6 space-y-4">
+        <form onSubmit={handleProfile} className="bg-navy-900 rounded-2xl border border-navy-800 p-5 sm:p-6 space-y-4">
           <div>
             <label className="block text-sm font-medium text-slate-300 mb-1">Name</label>
             <input type="text" value={form.name} onChange={e => setForm({...form, name: e.target.value})}
@@ -137,7 +196,33 @@ export default function Profile() {
             <input type="email" value={form.email} onChange={e => setForm({...form, email: e.target.value})}
               className="w-full px-4 py-3 bg-navy-950 border border-navy-700 text-slate-100 rounded-xl focus:outline-none focus:ring-2 focus:ring-mint-500" />
           </div>
-          <div className="grid grid-cols-2 gap-3">
+          <div className="p-3.5 bg-navy-950 border border-navy-800 rounded-xl space-y-2.5">
+            <label className="flex items-start gap-2.5 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={Boolean(form.whatsappConsent)}
+                onChange={e => setForm({ ...form, whatsappConsent: e.target.checked })}
+                className="mt-0.5 rounded border-navy-600 text-mint-500 focus:ring-mint-500"
+              />
+              <div>
+                <span className="text-sm font-semibold text-slate-200 block">WhatsApp Notifications Opt-In</span>
+                <span className="text-xs text-slate-400">Receive product request approvals and Khata account updates via official WhatsApp Business messages.</span>
+              </div>
+            </label>
+            {form.whatsappConsent && (
+              <div>
+                <label className="block text-xs font-medium text-slate-400 mb-1">WhatsApp Mobile Number (10 digits)</label>
+                <input
+                  type="tel"
+                  value={form.whatsappNumber}
+                  onChange={e => setForm({ ...form, whatsappNumber: e.target.value })}
+                  placeholder="9876543210"
+                  className="w-full px-3 py-2 bg-navy-900 border border-navy-700 text-slate-100 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-mint-500"
+                />
+              </div>
+            )}
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <input type="text" value={form.address.street} onChange={e => setForm({...form, address: {...form.address, street: e.target.value}})}
               className="px-4 py-3 bg-navy-950 border border-navy-700 text-slate-100 rounded-xl focus:outline-none focus:ring-2 focus:ring-mint-500 placeholder-slate-500" placeholder="Street" />
             <input type="text" value={form.address.area} onChange={e => setForm({...form, address: {...form.address, area: e.target.value}})}
@@ -150,13 +235,13 @@ export default function Profile() {
 
           {/* Location Detection */}
           <div className="space-y-3">
-            <div className="flex items-center justify-between bg-navy-950 p-3 rounded-xl border border-navy-800">
-              <div className="flex items-center gap-2">
-                <FiMapPin className="text-mint-400" />
-                <span className="text-sm text-slate-300">{locationStatus || 'Update your location'}</span>
+            <div className="flex flex-wrap items-center justify-between gap-2 bg-navy-950 p-3 rounded-xl border border-navy-800">
+              <div className="flex items-center gap-2 min-w-0">
+                <FiMapPin className="text-mint-400 shrink-0" />
+                <span className="text-sm text-slate-300 truncate">{locationStatus || 'Update your location'}</span>
               </div>
               <button type="button" onClick={detectLocation} disabled={locating}
-                className="flex items-center gap-1 px-3 py-1.5 bg-mint-500 hover:bg-mint-400 rounded-lg text-xs text-navy-950 font-bold transition-colors disabled:opacity-50">
+                className="min-w-[130px] flex items-center justify-center gap-1 px-3 py-1.5 bg-mint-500 hover:bg-mint-400 rounded-lg text-xs text-navy-950 font-bold transition-colors disabled:opacity-50 shrink-0">
                 <FiCrosshair className={locating ? 'animate-spin' : ''} /> {locating ? 'Detecting...' : 'Update Location'}
               </button>
             </div>
@@ -274,6 +359,60 @@ export default function Profile() {
               <FiLock /> Change Password
             </button>
           </form>
+
+          <div className="bg-navy-900 rounded-2xl border border-rose-500/30 p-6 space-y-4">
+            <h3 className="text-base font-bold text-rose-400 flex items-center gap-2">
+              <FiAlertTriangle />
+              <span>Danger Zone</span>
+            </h3>
+            <p className="text-xs text-slate-400">
+              Deleting your account permanently removes your name, mobile number, email, Google link,
+              password and address, and signs you out on all devices. Order and invoice records are
+              retained only as required by tax and accounting laws. Pending dues and active orders must be
+              cleared first.
+            </p>
+            {!showDeleteConfirm ? (
+              <button
+                type="button"
+                onClick={() => setShowDeleteConfirm(true)}
+                className="w-full py-3 rounded-xl font-bold border-2 border-rose-500/50 text-rose-400 hover:bg-rose-500/10 flex items-center justify-center gap-2 transition-colors"
+              >
+                <FiTrash2 /> Delete My Account
+              </button>
+            ) : (
+              <div className="space-y-3">
+                <label className="block text-xs font-semibold text-slate-300">
+                  Type DELETE to confirm
+                </label>
+                <input
+                  type="text"
+                  value={deleteConfirmText}
+                  onChange={e => setDeleteConfirmText(e.target.value)}
+                  className="w-full px-4 py-3 bg-navy-950 border border-rose-500/40 text-slate-100 rounded-xl focus:outline-none focus:ring-2 focus:ring-rose-500"
+                  placeholder="DELETE"
+                  autoFocus
+                />
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={handleDeleteAccount}
+                    disabled={deleteConfirmText !== 'DELETE' || deleting}
+                    className="flex-1 py-3 rounded-xl font-bold bg-rose-600 text-white hover:bg-rose-500 disabled:opacity-40 disabled:cursor-not-allowed flex items-center justify-center gap-2 transition-colors"
+                  >
+                    <FiTrash2 /> {deleting ? 'Deleting...' : 'Permanently Delete'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => { setShowDeleteConfirm(false); setDeleteConfirmText(''); }}
+                    disabled={deleting}
+                    className="px-4 py-3 rounded-xl font-bold border border-navy-700 text-slate-300 hover:bg-navy-800 transition-colors"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
         </div>
       )}
     </div>

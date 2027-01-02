@@ -10,36 +10,69 @@ const {
   parsePositiveInt,
   parseNonNegativeInt,
   parseNonNegativeNumber,
-  parsePagination
+  parseBoolean,
+  parsePagination,
+  isValidObjectId,
+  parseObjectId,
+  parseSafeString
 } = require('../utils/security');
 const { clientErrorMessage } = require('../utils/errors');
+const { MAX_STOCK_GRAMS } = require('../utils/weight');
+const { getOrSetCache, invalidateCache, stableQueryKey } = require('../utils/cache');
 
 const PRODUCT_FIELDS = [
   'name', 'description', 'category', 'price', 'wholesalePrice', 'unit',
-  'stock', 'minStock', 'status', 'brand', 'sku', 'expiryDate', 'isFeatured'
+  'stock', 'minStock', 'status', 'brand', 'sku', 'expiryDate', 'isFeatured',
+  'allowLooseSelling', 'pricePerKg', 'minOrderQtyGrams', 'stockGrams'
 ];
+
+function canViewWholesalePrice(user) {
+  if (!user) return false;
+  if (['admin', 'manager', 'staff'].includes(user.role)) return true;
+  return Boolean(user.customerType && user.customerType !== 'public');
+}
+
+function serializeProduct(doc, user) {
+  const obj = typeof doc?.toObject === 'function' ? doc.toObject() : { ...doc };
+  if (!canViewWholesalePrice(user)) {
+    delete obj.wholesalePrice;
+  }
+  return obj;
+}
 
 exports.getProducts = async (req, res) => {
   try {
     const { category, search, minPrice, maxPrice, minRating, availability, status, sort = '-createdAt', page = 1, limit = 20 } = req.query;
     const query = {};
 
-    if (category) query.category = category;
+    let safeCategory;
+    if (category !== undefined && category !== '') {
+      safeCategory = parseSafeString(category, 'category', 60);
+      query.category = safeCategory;
+    }
 
     // Explicit status filter for admin catalog views. The public default only
     // surfaces non-inactive products; 'all' lets admins see/edit/reactivate
     // archived products.
     if (status === 'all') {
       // no status filter — include every status
-    } else if (['active', 'inactive', 'out_of_stock'].includes(status)) {
+    } else if (typeof status === 'string' && ['active', 'inactive', 'out_of_stock'].includes(status)) {
       query.status = status;
     } else {
       query.status = { $ne: 'inactive' };
     }
 
-    // Availability filter
+    // Availability filter. Loose products use gram inventory; fixed products
+    // use the legacy unit stock. Conditions are collected under $and so they
+    // can coexist with the search $or.
+    const andConditions = [];
     if (availability === 'in_stock') {
-      query.stock = { $gt: 0 };
+      andConditions.push({
+        $or: [
+          { allowLooseSelling: true, stockGrams: { $gt: 0 } },
+          { allowLooseSelling: { $ne: true }, stock: { $gt: 0 } }
+        ]
+      });
     }
 
     // Rating filter
@@ -52,11 +85,17 @@ exports.getProducts = async (req, res) => {
 
     if (search) {
       const safeSearch = escapeRegex(search);
-      query.$or = [
-        { name: { $regex: safeSearch, $options: 'i' } },
-        { description: { $regex: safeSearch, $options: 'i' } },
-        { brand: { $regex: safeSearch, $options: 'i' } }
-      ];
+      andConditions.push({
+        $or: [
+          { name: { $regex: safeSearch, $options: 'i' } },
+          { description: { $regex: safeSearch, $options: 'i' } },
+          { brand: { $regex: safeSearch, $options: 'i' } }
+        ]
+      });
+    }
+
+    if (andConditions.length > 0) {
+      query.$and = andConditions;
     }
 
     if (minPrice || maxPrice) {
@@ -69,15 +108,28 @@ exports.getProducts = async (req, res) => {
     // supplier PO item picker) intentionally requests full catalogs (limit up to 500).
     const paging = parsePagination(page, limit, 1000);
     const safeSort = sanitizeSort(sort, '-createdAt', ['createdAt', 'name', 'price', 'stock', 'totalSold', 'avgRating']);
-    const total = await Product.countDocuments(query);
-    const products = await Product.find(query)
-      .sort(safeSort)
-      .skip(paging.skip)
-      .limit(paging.limit);
+    const cacheKey = `list:${stableQueryKey({
+      category: safeCategory, search, minPrice, maxPrice, minRating, availability, status,
+      sort: safeSort, page: paging.page, limit: paging.limit
+    })}`;
+
+    const { value: cachedResult } = await getOrSetCache('products', cacheKey, 60, async () => {
+      const [total, products] = await Promise.all([
+        Product.countDocuments(query),
+        Product.find(query)
+          .sort(safeSort)
+          .skip(paging.skip)
+          .limit(paging.limit)
+          .lean()
+      ]);
+      return { total, products };
+    });
+
+    const { total, products } = cachedResult;
 
     res.json({
       success: true,
-      data: products,
+      data: products.map(p => serializeProduct(p, req.user)),
       pagination: {
         total,
         page: paging.page,
@@ -86,16 +138,19 @@ exports.getProducts = async (req, res) => {
     });
   } catch (error) {
     console.error('❌ productController error:', error);
-    res.status(500).json({ success: false, message: clientErrorMessage(error) });
+    res.status(error.status || (error.exposed ? 400 : 500)).json({ success: false, message: clientErrorMessage(error) });
   }
 };
 
 exports.getFeaturedProducts = async (req, res) => {
   try {
-    const products = await Product.find({ isFeatured: true, status: 'active' })
-      .sort('-createdAt')
-      .limit(12);
-    res.json({ success: true, data: products });
+    const { value: products } = await getOrSetCache('products', 'featured', 120, async () => {
+      return Product.find({ isFeatured: true, status: 'active' })
+        .sort('-createdAt')
+        .limit(12)
+        .lean();
+    });
+    res.json({ success: true, data: products.map(p => serializeProduct(p, req.user)) });
   } catch (error) {
     console.error('❌ productController error:', error);
     res.status(500).json({ success: false, message: clientErrorMessage(error) });
@@ -104,11 +159,13 @@ exports.getFeaturedProducts = async (req, res) => {
 
 exports.getCategories = async (req, res) => {
   try {
-    const categories = await Product.aggregate([
-      { $match: { status: 'active' } },
-      { $group: { _id: '$category', count: { $sum: 1 } } },
-      { $sort: { count: -1 } }
-    ]);
+    const { value: categories } = await getOrSetCache('products', 'categories', 300, async () => {
+      return Product.aggregate([
+        { $match: { status: 'active' } },
+        { $group: { _id: '$category', count: { $sum: 1 } } },
+        { $sort: { count: -1 } }
+      ]);
+    });
     res.json({ success: true, data: categories });
   } catch (error) {
     console.error('❌ productController error:', error);
@@ -118,12 +175,34 @@ exports.getCategories = async (req, res) => {
 
 exports.getLowStockProducts = async (req, res) => {
   try {
-    const products = await Product.find({
-      $expr: { $lte: ['$stock', '$minStock'] },
-      status: { $ne: 'inactive' }
-    }).sort('stock');
+    const { page = 1, limit = 20 } = req.query;
+    const paging = parsePagination(page, limit, 100);
+    const query = {
+      status: { $ne: 'inactive' },
+      $or: [
+        { allowLooseSelling: true, $expr: { $lte: ['$stockGrams', '$minOrderQtyGrams'] } },
+        { allowLooseSelling: { $ne: true }, $expr: { $lte: ['$stock', '$minStock'] } }
+      ]
+    };
 
-    res.json({ success: true, data: products });
+    const [total, products] = await Promise.all([
+      Product.countDocuments(query),
+      Product.find(query)
+        .sort('stock')
+        .skip(paging.skip)
+        .limit(paging.limit)
+        .lean()
+    ]);
+
+    res.json({
+      success: true,
+      data: products,
+      pagination: {
+        total,
+        page: paging.page,
+        pages: Math.max(1, Math.ceil(total / paging.limit))
+      }
+    });
   } catch (error) {
     console.error('❌ productController error:', error);
     res.status(500).json({ success: false, message: clientErrorMessage(error) });
@@ -154,7 +233,7 @@ exports.bulkImageUpload = async (req, res) => {
 
     for (let i = 0; i < files.length; i++) {
       const file = files[i];
-      const productId = productIds[i];
+      const productId = parseObjectId(String(productIds[i] || ''), 'productId');
 
       validateImageFile(file);
       const meta = await uploadProductImage(file.buffer, file.originalname);
@@ -170,6 +249,7 @@ exports.bulkImageUpload = async (req, res) => {
       }
     }
 
+    await invalidateCache('products', 'dashboard');
     await createAuditLog(req.user._id, 'bulk_image_upload', 'product', null, { count: updatedProducts.length }, req);
 
     res.json({
@@ -179,20 +259,29 @@ exports.bulkImageUpload = async (req, res) => {
     });
   } catch (error) {
     console.error('❌ productController error:', error);
-    res.status(400).json({ success: false, message: clientErrorMessage(error) });
+    res.status(error.status || 400).json({ success: false, message: clientErrorMessage(error) });
   }
 };
 
 exports.getProductById = async (req, res) => {
   try {
-    const product = await Product.findOne({ _id: req.params.id, status: { $ne: 'inactive' } });
+    if (!isValidObjectId(req.params.id)) {
+      return res.status(500).json({
+        success: false,
+        message: clientErrorMessage(new Error('Invalid product ID'))
+      });
+    }
+    const productId = req.params.id.trim();
+    const { value: product } = await getOrSetCache('products', `id:${productId}`, 120, async () => {
+      return Product.findOne({ _id: productId, status: { $ne: 'inactive' } }).lean();
+    });
     if (!product) {
       return res.status(404).json({ success: false, message: 'Product not found' });
     }
-    res.json({ success: true, data: product });
+    res.json({ success: true, data: serializeProduct(product, req.user) });
   } catch (error) {
     console.error('❌ productController error:', error);
-    res.status(500).json({ success: false, message: clientErrorMessage(error) });
+    res.status(error.status || (error.exposed ? 400 : 500)).json({ success: false, message: clientErrorMessage(error) });
   }
 };
 
@@ -203,6 +292,14 @@ exports.createProduct = async (req, res) => {
     if (productData.wholesalePrice !== undefined) productData.wholesalePrice = parseNonNegativeNumber(productData.wholesalePrice, 'wholesalePrice');
     if (productData.stock !== undefined) productData.stock = parseNonNegativeInt(productData.stock, 'stock');
     if (productData.minStock !== undefined) productData.minStock = parseNonNegativeInt(productData.minStock, 'minStock');
+    if (productData.allowLooseSelling !== undefined) productData.allowLooseSelling = parseBoolean(productData.allowLooseSelling, 'allowLooseSelling');
+    if (productData.pricePerKg !== undefined) productData.pricePerKg = parseNonNegativeNumber(productData.pricePerKg, 'pricePerKg');
+    if (productData.minOrderQtyGrams !== undefined) productData.minOrderQtyGrams = parsePositiveInt(productData.minOrderQtyGrams, 'minOrderQtyGrams');
+    if (productData.stockGrams !== undefined) productData.stockGrams = parseNonNegativeInt(productData.stockGrams, 'stockGrams', MAX_STOCK_GRAMS);
+
+    if (productData.allowLooseSelling === true && productData.pricePerKg === undefined && productData.price !== undefined) {
+      productData.pricePerKg = productData.price;
+    }
 
     const files = req.files || (req.file ? [req.file] : []);
     const uploadedMetas = [];
@@ -221,6 +318,7 @@ exports.createProduct = async (req, res) => {
 
     const product = await Product.create(productData);
 
+    await invalidateCache('products', 'dashboard');
     await createAuditLog(req.user._id, 'product_create', 'product', product._id, { name: product.name }, req);
 
     // Send new product notification to all customers
@@ -242,15 +340,26 @@ exports.createProduct = async (req, res) => {
 
 exports.updateProduct = async (req, res) => {
   try {
+    const productId = parseObjectId(req.params.id, 'productId');
     const updateData = pickFields(req.body, PRODUCT_FIELDS);
     if (updateData.price !== undefined) updateData.price = parseNonNegativeNumber(updateData.price, 'price');
     if (updateData.wholesalePrice !== undefined) updateData.wholesalePrice = parseNonNegativeNumber(updateData.wholesalePrice, 'wholesalePrice');
     if (updateData.stock !== undefined) updateData.stock = parseNonNegativeInt(updateData.stock, 'stock');
     if (updateData.minStock !== undefined) updateData.minStock = parseNonNegativeInt(updateData.minStock, 'minStock');
+    if (updateData.allowLooseSelling !== undefined) updateData.allowLooseSelling = parseBoolean(updateData.allowLooseSelling, 'allowLooseSelling');
+    if (updateData.pricePerKg !== undefined) updateData.pricePerKg = parseNonNegativeNumber(updateData.pricePerKg, 'pricePerKg');
+    if (updateData.minOrderQtyGrams !== undefined) updateData.minOrderQtyGrams = parsePositiveInt(updateData.minOrderQtyGrams, 'minOrderQtyGrams');
+    if (updateData.stockGrams !== undefined) updateData.stockGrams = parseNonNegativeInt(updateData.stockGrams, 'stockGrams', MAX_STOCK_GRAMS);
 
-    const existingProduct = await Product.findById(req.params.id);
+    const existingProduct = await Product.findById(productId);
     if (!existingProduct) {
       return res.status(404).json({ success: false, message: 'Product not found' });
+    }
+
+    if (updateData.allowLooseSelling === true && updateData.pricePerKg === undefined) {
+      updateData.pricePerKg = updateData.price !== undefined
+        ? updateData.price
+        : (existingProduct.pricePerKg != null ? existingProduct.pricePerKg : existingProduct.price);
     }
 
     const files = req.files || (req.file ? [req.file] : []);
@@ -284,23 +393,29 @@ exports.updateProduct = async (req, res) => {
     }
 
     const product = await Product.findByIdAndUpdate(
-      req.params.id,
+      productId,
       updateData,
       { new: true, runValidators: true }
     );
 
+    // findByIdAndUpdate skips the pre-save hook; persist once so the status
+    // reflects the updated unit or gram stock (and preserve inactive status).
+    await product.save();
+
+    await invalidateCache('products', 'dashboard');
     await createAuditLog(req.user._id, 'product_update', 'product', product._id, updateData, req);
 
     res.json({ success: true, message: 'Product updated', data: product });
   } catch (error) {
     console.error('❌ productController error:', error);
-    res.status(400).json({ success: false, message: clientErrorMessage(error) });
+    res.status(error.status || 400).json({ success: false, message: clientErrorMessage(error) });
   }
 };
 
 exports.uploadProductImages = async (req, res) => {
   try {
-    const product = await Product.findById(req.params.id);
+    const productId = parseObjectId(req.params.id, 'productId');
+    const product = await Product.findById(productId);
     if (!product) {
       return res.status(404).json({ success: false, message: 'Product not found' });
     }
@@ -347,23 +462,25 @@ exports.uploadProductImages = async (req, res) => {
     product.images = updatedImages;
 
     await product.save();
+    await invalidateCache('products', 'dashboard');
     await createAuditLog(req.user._id, 'product_image_upload', 'product', product._id, { count: newMetas.length }, req);
 
     res.json({ success: true, message: 'Product images uploaded successfully', data: product });
   } catch (error) {
     console.error('❌ productController error:', error);
-    res.status(400).json({ success: false, message: clientErrorMessage(error) });
+    res.status(error.status || 400).json({ success: false, message: clientErrorMessage(error) });
   }
 };
 
 exports.setPrimaryImage = async (req, res) => {
   try {
+    const productId = parseObjectId(req.params.id, 'productId');
     const { imageUrl } = req.body;
-    if (!imageUrl) {
+    if (!imageUrl || typeof imageUrl !== 'string') {
       return res.status(400).json({ success: false, message: 'imageUrl is required' });
     }
 
-    const product = await Product.findById(req.params.id);
+    const product = await Product.findById(productId);
     if (!product) {
       return res.status(404).json({ success: false, message: 'Product not found' });
     }
@@ -376,21 +493,23 @@ exports.setPrimaryImage = async (req, res) => {
     }
 
     await product.save();
+    await invalidateCache('products', 'dashboard');
     res.json({ success: true, message: 'Primary image updated', data: product });
   } catch (error) {
     console.error('❌ productController error:', error);
-    res.status(400).json({ success: false, message: clientErrorMessage(error) });
+    res.status(error.status || 400).json({ success: false, message: clientErrorMessage(error) });
   }
 };
 
 exports.deleteProductImage = async (req, res) => {
   try {
+    const productId = parseObjectId(req.params.id, 'productId');
     const { imageUrl } = req.body;
-    if (!imageUrl) {
+    if (!imageUrl || typeof imageUrl !== 'string') {
       return res.status(400).json({ success: false, message: 'imageUrl is required' });
     }
 
-    const product = await Product.findById(req.params.id);
+    const product = await Product.findById(productId);
     if (!product) {
       return res.status(404).json({ success: false, message: 'Product not found' });
     }
@@ -409,31 +528,50 @@ exports.deleteProductImage = async (req, res) => {
     }
 
     await product.save();
+    await invalidateCache('products', 'dashboard');
     await createAuditLog(req.user._id, 'product_image_delete', 'product', product._id, { imageUrl }, req);
 
     res.json({ success: true, message: 'Product image deleted', data: product });
   } catch (error) {
     console.error('❌ productController error:', error);
-    res.status(400).json({ success: false, message: clientErrorMessage(error) });
+    res.status(error.status || 400).json({ success: false, message: clientErrorMessage(error) });
   }
 };
 
 exports.updateStock = async (req, res) => {
   try {
-    const { stock, action = 'set' } = req.body; // action: 'set', 'add', 'subtract'
-    const amount = action === 'set'
-      ? parseNonNegativeInt(stock, 'stock')
-      : parsePositiveInt(stock, 'stock');
+    const productId = parseObjectId(req.params.id, 'productId');
+    const { stock, stockGrams, unit, action = 'set' } = req.body; // action: 'set', 'add', 'subtract'
     if (!['set', 'add', 'subtract'].includes(action)) {
       return res.status(400).json({ success: false, message: 'Invalid stock action' });
     }
-    const product = await Product.findById(req.params.id);
 
+    const isGramUpdate = stockGrams !== undefined || unit === 'g';
+    const rawAmount = stockGrams !== undefined ? stockGrams : stock;
+    const fieldName = isGramUpdate ? 'stockGrams' : 'stock';
+    const max = isGramUpdate ? MAX_STOCK_GRAMS : 10000;
+    const amount = parseNonNegativeInt(rawAmount, fieldName, max);
+
+    if (action !== 'set' && amount < 1) {
+      const err = new Error(`Invalid ${fieldName}: must be at least 1`);
+      err.exposed = true;
+      throw err;
+    }
+
+    const product = await Product.findById(productId);
     if (!product) {
       return res.status(404).json({ success: false, message: 'Product not found' });
     }
 
-    if (action === 'add') {
+    if (isGramUpdate) {
+      if (action === 'add') {
+        product.stockGrams += amount;
+      } else if (action === 'subtract') {
+        product.stockGrams = Math.max(0, product.stockGrams - amount);
+      } else {
+        product.stockGrams = amount;
+      }
+    } else if (action === 'add') {
       product.stock += amount;
     } else if (action === 'subtract') {
       product.stock = Math.max(0, product.stock - amount);
@@ -442,21 +580,23 @@ exports.updateStock = async (req, res) => {
     }
 
     await product.save();
+    await invalidateCache('products', 'dashboard');
 
     await createAuditLog(req.user._id, 'stock_update', 'product', product._id,
-      { stock: product.stock, action }, req);
+      { stock: product.stock, stockGrams: product.stockGrams, action, unit: isGramUpdate ? 'g' : product.unit }, req);
 
     res.json({ success: true, message: 'Stock updated', data: product });
   } catch (error) {
     console.error('❌ productController error:', error);
-    res.status(400).json({ success: false, message: clientErrorMessage(error) });
+    res.status(error.status || 400).json({ success: false, message: clientErrorMessage(error) });
   }
 };
 
 exports.deleteProduct = async (req, res) => {
   try {
+    const productId = parseObjectId(req.params.id, 'productId');
     const product = await Product.findByIdAndUpdate(
-      req.params.id,
+      productId,
       { status: 'inactive' },
       { new: true }
     );
@@ -465,11 +605,12 @@ exports.deleteProduct = async (req, res) => {
       return res.status(404).json({ success: false, message: 'Product not found' });
     }
 
+    await invalidateCache('products', 'dashboard');
     await createAuditLog(req.user._id, 'product_delete', 'product', product._id, {}, req);
 
     res.json({ success: true, message: 'Product removed' });
   } catch (error) {
     console.error('❌ productController error:', error);
-    res.status(500).json({ success: false, message: clientErrorMessage(error) });
+    res.status(error.status || (error.exposed ? 400 : 500)).json({ success: false, message: clientErrorMessage(error) });
   }
 };

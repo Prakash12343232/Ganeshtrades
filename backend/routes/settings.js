@@ -5,16 +5,21 @@ const User = require('../models/User');
 const { protect, authorize } = require('../middleware/auth');
 const { checkServiceability, isValidCoordinates } = require('../utils/distance');
 const { parsePositiveNumber, parseNonNegativeNumber } = require('../utils/security');
+const { getOrSetCache, invalidateCache } = require('../utils/cache');
 
 // @desc    Get global settings
 // @route   GET /api/settings
 // @access  Public
 router.get('/', async (req, res, next) => {
   try {
-    let settings = await Settings.findOne();
-    if (!settings) {
-      settings = await Settings.create({});
-    }
+    const { value: settings } = await getOrSetCache('settings', 'global', 300, async () => {
+      let doc = await Settings.findOne().lean();
+      if (!doc) {
+        const created = await Settings.create({});
+        doc = created.toObject();
+      }
+      return doc;
+    });
     res.status(200).json({ success: true, data: settings });
   } catch (error) { next(error); }
 });
@@ -48,6 +53,7 @@ router.put('/', protect, authorize('admin', 'manager'), async (req, res, next) =
     }
     
     await settings.save();
+    await invalidateCache('settings');
     res.status(200).json({ success: true, data: settings, message: 'Settings updated successfully' });
   } catch (error) { next(error); }
 });

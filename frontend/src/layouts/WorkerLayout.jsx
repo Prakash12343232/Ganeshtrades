@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { FiPackage, FiLogOut, FiUser, FiMenu, FiX, FiTruck } from 'react-icons/fi';
 import logoIcon from '../assets/logo-icon.png';
 import ThemeToggle from '../components/common/ThemeToggle';
+import PageTransition from '../components/common/PageTransition';
 
 export default function WorkerLayout() {
   const { user, logout } = useAuth();
@@ -23,8 +24,8 @@ export default function WorkerLayout() {
       {/* Header */}
       <header className="sticky top-0 z-40 bg-slate-900/95 backdrop-blur-md border-b border-slate-800 px-4 py-3 flex items-center justify-between">
         <div className="flex items-center gap-3">
-          <div className="w-9 h-9 rounded-xl flex items-center justify-center">
-            <img src={logoIcon} alt="Logo" className="w-7 h-7 object-contain" />
+          <div className="w-9 h-9 rounded-xl flex items-center justify-center flex-shrink-0">
+            <img src={logoIcon} alt="Logo" width={28} height={28} className="w-7 h-7 object-contain" />
           </div>
           <div>
             <p className="font-bold text-sm text-white leading-tight">Ganesh Trades</p>
@@ -50,7 +51,7 @@ export default function WorkerLayout() {
             </div>
             <span className="text-sm font-semibold text-purple-300">{user?.name}</span>
           </div>
-          <button onClick={() => setMenuOpen(o => !o)} className="sm:hidden p-2 text-slate-300 hover:text-purple-400">
+          <button onClick={() => setMenuOpen(o => !o)} aria-label="Toggle menu" className="sm:hidden p-2 text-slate-300 hover:text-purple-400">
             {menuOpen ? <FiX className="w-5 h-5" /> : <FiMenu className="w-5 h-5" />}
           </button>
           <button
@@ -77,7 +78,9 @@ export default function WorkerLayout() {
 
       {/* Main content */}
       <main className="worker-main flex-1 p-4 sm:p-6 max-w-2xl mx-auto w-full">
-        <Outlet />
+        <PageTransition>
+          <Outlet />
+        </PageTransition>
       </main>
 
       {/* Bottom navigation for mobile */}

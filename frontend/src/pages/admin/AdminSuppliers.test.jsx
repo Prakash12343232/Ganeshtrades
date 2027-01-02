@@ -131,4 +131,25 @@ describe('AdminSuppliers', () => {
     });
     expect(toast.success).toHaveBeenCalledWith('Payment recorded');
   });
+
+  it('paginates Suppliers Directory and Purchase Orders when multiple pages exist', async () => {
+    getSuppliers
+      .mockResolvedValueOnce({ data: { data: suppliers, pagination: { total: 40, page: 1, pages: 2 } } })
+      .mockResolvedValue({ data: { data: suppliers, pagination: { total: 40, page: 2, pages: 2 } } });
+    getPurchaseOrders
+      .mockResolvedValueOnce({ data: { data: pos, pagination: { total: 40, page: 1, pages: 2 } } })
+      .mockResolvedValue({ data: { data: pos, pagination: { total: 40, page: 2, pages: 2 } } });
+
+    await renderPage();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Next suppliers page' }));
+    await waitFor(() => {
+      expect(getSuppliers).toHaveBeenLastCalledWith({ page: 2, limit: 20 });
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Next POs page' }));
+    await waitFor(() => {
+      expect(getPurchaseOrders).toHaveBeenLastCalledWith({ page: 2, limit: 20 });
+    });
+  });
 });

@@ -80,4 +80,33 @@ describe('AdminPayments', () => {
     expect(await screen.findByText('Sita Devi')).toBeInTheDocument();
     expect(screen.getByText('₹1200')).toBeInTheDocument();
   });
+
+  it('paginates the pending payments tab when multiple pages exist', async () => {
+    getPendingPayments
+      .mockResolvedValueOnce({
+        data: {
+          data: [{ _id: 'u9', name: 'Sita Devi', mobile: '9123456789', customerType: 'hotel', pendingAmount: 1200 }],
+          pagination: { total: 35, page: 1, pages: 2 }
+        }
+      })
+      .mockResolvedValue({
+        data: {
+          data: [{ _id: 'u10', name: 'Mohan Lal', mobile: '9123456780', customerType: 'public', pendingAmount: 400 }],
+          pagination: { total: 35, page: 2, pages: 2 }
+        }
+      });
+
+    render(<AdminPayments />);
+    await screen.findByText('Ravi Kumar');
+
+    fireEvent.click(screen.getByRole('button', { name: /Pending \(35\)/ }));
+    await screen.findByText('Sita Devi');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Next pending page' }));
+
+    await waitFor(() => {
+      expect(getPendingPayments).toHaveBeenLastCalledWith({ page: 2, limit: 20 });
+    });
+    expect(await screen.findByText('Mohan Lal')).toBeInTheDocument();
+  });
 });

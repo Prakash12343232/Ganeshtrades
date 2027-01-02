@@ -120,4 +120,157 @@ describe('CartContext', () => {
     act(() => result.current.updateQuantity('p1', 25));
     expect(result.current.items[0].quantity).toBe(25);
   });
+
+  const looseProduct = {
+    _id: 'p9',
+    name: 'Loose Rice',
+    price: 120,
+    pricePerKg: 100,
+    stockGrams: 5000,
+    minOrderQtyGrams: 250,
+    allowLooseSelling: true
+  };
+
+  it('adds loose products by grams and prices them per kg', () => {
+    const { result } = renderCart();
+    act(() => result.current.addLooseToCart(looseProduct, 500));
+    expect(result.current.items).toHaveLength(1);
+    expect(result.current.items[0]).toMatchObject({
+      product: 'p9',
+      isLoose: true,
+      quantityGrams: 500,
+      pricePerKg: 100,
+      stockGrams: 5000,
+      minOrderQtyGrams: 250
+    });
+    expect(result.current.totalAmount).toBe(50);
+    expect(result.current.totalItems).toBe(1);
+  });
+
+  it('merges repeated loose additions and clamps them to the gram stock', () => {
+    const { result } = renderCart();
+    act(() => result.current.addLooseToCart(looseProduct, 1000));
+    act(() => result.current.addLooseToCart(looseProduct, 4500));
+    expect(result.current.items).toHaveLength(1);
+    expect(result.current.items[0].quantityGrams).toBe(5000);
+    expect(result.current.totalAmount).toBe(500);
+  });
+
+  it('updates loose quantities within the minimum and available gram stock', () => {
+    const { result } = renderCart();
+    act(() => result.current.addLooseToCart(looseProduct, 500));
+    act(() => result.current.updateLooseQuantity('p9', 750));
+    expect(result.current.items[0].quantityGrams).toBe(750);
+    act(() => result.current.updateLooseQuantity('p9', 100));
+    expect(result.current.items[0].quantityGrams).toBe(750);
+    act(() => result.current.updateLooseQuantity('p9', 9000));
+    expect(result.current.items[0].quantityGrams).toBe(5000);
+  });
+
+  it('keeps fixed and loose lines separate when removing a loose line', () => {
+    const { result } = renderCart();
+    act(() => result.current.addToCart(looseProduct, 1));
+    act(() => result.current.addLooseToCart(looseProduct, 500));
+    expect(result.current.items).toHaveLength(2);
+    act(() => result.current.removeFromCart('p9', true));
+    expect(result.current.items).toHaveLength(1);
+    expect(result.current.items[0].isLoose).toBeFalsy();
+  });
+
+  describe('wholesale pricing for fixed-pack and loose items', () => {
+    const fixedWholesaleProduct = {
+      _id: 'pw1',
+      name: 'Basmati Sack',
+      price: 1500,
+      wholesalePrice: 1250,
+      stock: 10,
+      image: 'basmati.jpg'
+    };
+
+    const looseWholesaleProduct = {
+      _id: 'pw2',
+      name: 'Loose Dal',
+      price: 140,
+      pricePerKg: 130,
+      wholesalePrice: 100,
+      stockGrams: 10000,
+      minOrderQtyGrams: 500,
+      allowLooseSelling: true
+    };
+
+    it('keeps public customer pricing unchanged for fixed-pack items', () => {
+      const { result } = renderCart();
+      act(() => result.current.addToCart(fixedWholesaleProduct, 2, { user: { customerType: 'public' } }));
+      expect(result.current.items[0]).toMatchObject({
+        price: 1500,
+        retailPrice: 1500,
+        isWholesalePrice: false
+      });
+      expect(result.current.totalAmount).toBe(3000);
+    });
+
+    it('applies wholesale price to fixed-pack items for hotel customers', () => {
+      const { result } = renderCart();
+      act(() => result.current.addToCart(fixedWholesaleProduct, 2, { user: { customerType: 'hotel' } }));
+      expect(result.current.items[0]).toMatchObject({
+        price: 1250,
+        retailPrice: 1500,
+        isWholesalePrice: true
+      });
+      expect(result.current.totalAmount).toBe(2500);
+    });
+
+    it('applies wholesale price to fixed-pack items for pg_hostel customers', () => {
+      const { result } = renderCart();
+      act(() => result.current.addToCart(fixedWholesaleProduct, 3, { user: { customerType: 'pg_hostel' } }));
+      expect(result.current.items[0]).toMatchObject({
+        price: 1250,
+        retailPrice: 1500,
+        isWholesalePrice: true
+      });
+      expect(result.current.totalAmount).toBe(3750);
+    });
+
+    it('refreshes cart price on merge when user tier changes', () => {
+      const { result } = renderCart();
+      act(() => result.current.addToCart(fixedWholesaleProduct, 1, { user: { customerType: 'public' } }));
+      expect(result.current.items[0].price).toBe(1500);
+      act(() => result.current.addToCart(fixedWholesaleProduct, 1, { user: { customerType: 'hotel' } }));
+      expect(result.current.items[0]).toMatchObject({
+        quantity: 2,
+        price: 1250,
+        isWholesalePrice: true
+      });
+      expect(result.current.totalAmount).toBe(2500);
+    });
+
+    it('applies wholesale per-kg rate to loose items for hotel and pg_hostel customers', () => {
+      const { result } = renderCart();
+      act(() => result.current.addLooseToCart(looseWholesaleProduct, 1000, { user: { customerType: 'hotel' } }));
+      expect(result.current.items[0]).toMatchObject({
+        pricePerKg: 100,
+        price: 100,
+        isWholesalePrice: true
+      });
+      expect(result.current.totalAmount).toBe(100);
+
+      act(() => result.current.clearCart());
+      act(() => result.current.addLooseToCart(looseWholesaleProduct, 1500, { user: { customerType: 'pg_hostel' } }));
+      expect(result.current.items[0]).toMatchObject({
+        pricePerKg: 100,
+        isWholesalePrice: true
+      });
+      expect(result.current.totalAmount).toBe(150);
+    });
+
+    it('keeps retail per-kg rate for public loose buyers', () => {
+      const { result } = renderCart();
+      act(() => result.current.addLooseToCart(looseWholesaleProduct, 1000, { user: { customerType: 'public' } }));
+      expect(result.current.items[0]).toMatchObject({
+        pricePerKg: 130,
+        isWholesalePrice: false
+      });
+      expect(result.current.totalAmount).toBe(130);
+    });
+  });
 });

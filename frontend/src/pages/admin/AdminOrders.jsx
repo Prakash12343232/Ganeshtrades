@@ -1,8 +1,11 @@
 import { useState, useEffect, useCallback } from 'react';
 import { getOrders, updateOrderStatus, rescheduleOrder, assignDelivery, createPayment } from '../../services/api';
 import toast from 'react-hot-toast';
-import { FiCheck, FiTruck, FiX, FiCalendar, FiZap, FiEdit3, FiUser, FiDollarSign } from 'react-icons/fi';
+import { FiCheck, FiTruck, FiX, FiCalendar, FiZap, FiEdit3, FiUser, FiDollarSign, FiEye, FiShoppingBag } from 'react-icons/fi';
 import { useTimeSlots } from '../../utils/useTimeSlots';
+import { calculateLoosePrice, formatWeight } from '../../utils/quantity';
+import { TableSkeleton } from '../../components/common/Skeleton';
+import EmptyState from '../../components/common/EmptyState';
 
 const STATUS_COLORS = {
   pending: 'bg-yellow-100 text-yellow-700', confirmed: 'bg-blue-100 text-blue-700',
@@ -41,11 +44,15 @@ export default function AdminOrders() {
   const [payNotes, setPayNotes] = useState('');
   const [recording, setRecording] = useState(false);
 
+  // Order items state
+  const [itemsModal, setItemsModal] = useState(null);
+
   // Pagination
   const [page, setPage] = useState(1);
   const [hasMore, setHasMore] = useState(false);
 
   const fetchOrders = useCallback((nextPage = 1) => {
+    if (nextPage === 1) setLoading(true);
     const params = { page: nextPage, limit: 50 };
     if (filter) params.status = filter;
     if (deliveryFilter) params.deliveryType = deliveryFilter;
@@ -68,20 +75,30 @@ export default function AdminOrders() {
   };
 
   const handleStatusUpdate = async (orderId, status) => {
+    const prevOrders = orders;
+    setOrders(prev => prev.map(o => (o._id === orderId ? { ...o, orderStatus: status } : o)));
     try {
       await updateOrderStatus(orderId, { orderStatus: status });
-      toast.success(`Order ${status}`);
+      toast.success(`Order ${status.replace(/_/g, ' ')}`);
       fetchOrders();
-    } catch (err) { toast.error(err.response?.data?.message || 'Failed'); }
+    } catch (err) {
+      setOrders(prevOrders);
+      toast.error(err.response?.data?.message || 'Failed');
+    }
   };
 
   const handleCancelOrder = async (order) => {
     if (!confirm(`Cancel order #${order.orderNumber}?`)) return;
+    const prevOrders = orders;
+    setOrders(prev => prev.map(o => (o._id === order._id ? { ...o, orderStatus: 'cancelled' } : o)));
     try {
       await updateOrderStatus(order._id, { orderStatus: 'cancelled' });
       toast.success('Order cancelled');
       fetchOrders();
-    } catch (err) { toast.error(err.response?.data?.message || 'Failed to cancel order'); }
+    } catch (err) {
+      setOrders(prevOrders);
+      toast.error(err.response?.data?.message || 'Failed to cancel order');
+    }
   };
 
   const handleReschedule = async () => {
@@ -159,14 +176,22 @@ export default function AdminOrders() {
     finally { setAssigning(false); }
   };
 
+  const hasFilters = Boolean(filter || deliveryFilter || dateFilter || slotFilter);
+  const clearFilters = () => {
+    setFilter('');
+    setDeliveryFilter('');
+    setDateFilter('');
+    setSlotFilter('');
+  };
+
   return (
-    <div className="animate-fadeIn relative">
+    <div className="relative">
       <div className="flex items-center justify-between mb-6 flex-wrap gap-4">
         <h1 className="text-2xl font-bold text-gray-800">Orders</h1>
       </div>
 
       <div className="bg-white p-4 rounded-xl border border-gray-100 mb-6 space-y-4 shadow-sm">
-        <div className="flex flex-wrap gap-2 overflow-x-auto">
+        <div className="flex flex-wrap gap-2">
           {['', 'pending', 'confirmed', 'processing', 'out_for_delivery', 'delivered', 'cancelled'].map(s => (
             <button key={s} onClick={() => setFilter(s)}
               className={`flex-shrink-0 px-4 py-2 rounded-full text-sm font-medium capitalize transition-all ${filter === s ? 'bg-primary-600 text-white shadow-md' : 'bg-gray-50 text-gray-600 hover:bg-gray-100'}`}>
@@ -176,14 +201,14 @@ export default function AdminOrders() {
         </div>
         
         <div className="flex flex-wrap items-center gap-4 pt-4 border-t border-gray-100">
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
             <button onClick={() => setDeliveryFilter('')} className={`px-3 py-1.5 rounded-lg text-sm font-medium transition-all ${deliveryFilter === '' ? 'bg-primary-100 text-primary-700' : 'bg-gray-50 text-gray-600'}`}>All Types</button>
             <button onClick={() => setDeliveryFilter('instant')} className={`px-3 py-1.5 rounded-lg text-sm font-medium flex items-center gap-1 transition-all ${deliveryFilter === 'instant' ? 'bg-amber-100 text-amber-700' : 'bg-gray-50 text-gray-600'}`}><FiZap /> Instant</button>
             <button onClick={() => setDeliveryFilter('scheduled')} className={`px-3 py-1.5 rounded-lg text-sm font-medium flex items-center gap-1 transition-all ${deliveryFilter === 'scheduled' ? 'bg-emerald-100 text-emerald-700' : 'bg-gray-50 text-gray-600'}`}><FiCalendar /> Scheduled</button>
           </div>
 
           {deliveryFilter === 'scheduled' && (
-            <div className="flex gap-3 items-center animate-fadeIn">
+            <div className="flex flex-wrap gap-3 items-center">
               <input type="date" value={dateFilter} onChange={e => setDateFilter(e.target.value)} 
                 className="px-3 py-1.5 border border-gray-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-primary-400" />
               <select value={slotFilter} onChange={e => setSlotFilter(e.target.value)}
@@ -199,7 +224,15 @@ export default function AdminOrders() {
         </div>
       </div>
 
-      {loading ? <div className="text-center py-10">Loading...</div> : (
+      {loading ? <TableSkeleton rows={6} cols={7} variant="light" /> : orders.length === 0 ? (
+        <EmptyState
+          variant="light"
+          icon={<FiShoppingBag className="w-6 h-6" />}
+          title="No orders found"
+          description={hasFilters ? 'No orders match your selected status or delivery schedule filters.' : 'Customer orders will appear here as soon as they are placed.'}
+          action={hasFilters ? { label: 'Clear Filters', onClick: clearFilters } : { label: 'Refresh Orders', onClick: () => fetchOrders(1) }}
+        />
+      ) : (
         <div className="bg-white rounded-2xl border border-gray-100 overflow-hidden shadow-sm">
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
@@ -249,6 +282,9 @@ export default function AdminOrders() {
                     <td className="py-3 px-4 text-xs text-gray-500">{new Date(order.createdAt).toLocaleDateString('en-IN')}</td>
                     <td className="py-3 px-4">
                       <div className="flex gap-1.5 items-center">
+                        {order.items?.length > 0 && (
+                          <button onClick={() => setItemsModal(order)} className="p-1.5 bg-gray-100 text-gray-600 rounded hover:bg-gray-200" title="View Items"><FiEye className="w-4 h-4" /></button>
+                        )}
                         {order.orderStatus === 'pending' && (
                           <button onClick={() => handleStatusUpdate(order._id, 'confirmed')} className="p-1.5 bg-blue-50 text-blue-600 rounded hover:bg-blue-100" title="Confirm"><FiCheck className="w-4 h-4" /></button>
                         )}
@@ -280,7 +316,6 @@ export default function AdminOrders() {
               </tbody>
             </table>
           </div>
-          {orders.length === 0 && <div className="text-center py-10 text-gray-400">No orders found</div>}
         </div>
       )}
 
@@ -289,6 +324,46 @@ export default function AdminOrders() {
           <button onClick={loadMoreOrders} className="px-6 py-2.5 bg-gray-100 text-gray-700 rounded-xl text-sm font-medium hover:bg-gray-200 transition-colors">
             Load More Orders
           </button>
+        </div>
+      )}
+
+      {/* Order Items Modal */}
+      {itemsModal && (
+        <div className="fixed inset-0 bg-black/50 backdrop-blur-sm flex items-center justify-center z-50 p-4">
+          <div className="bg-white rounded-2xl w-full max-w-lg overflow-hidden shadow-2xl animate-fadeIn">
+            <div className="p-4 border-b border-gray-100 flex justify-between items-center bg-gray-50">
+              <h2 className="font-bold text-gray-800 flex items-center gap-2"><FiEye className="text-primary-500" /> Items in Order #{itemsModal.orderNumber}</h2>
+              <button onClick={() => setItemsModal(null)} className="text-gray-400 hover:text-gray-600"><FiX className="w-5 h-5" /></button>
+            </div>
+            <div className="p-4 space-y-2 max-h-[60vh] overflow-y-auto">
+              {(itemsModal.items || []).map((item, index) => {
+                const lineTotal = item.total != null
+                  ? Number(item.total)
+                  : item.isLoose
+                    ? calculateLoosePrice(item.pricePerKg ?? item.price, item.quantityGrams)
+                    : (Number(item.price) || 0) * (Number(item.quantity) || 0);
+                return (
+                  <div key={`${item.product || item.name}-${index}`} className="flex items-center justify-between gap-3 p-3 rounded-xl border border-gray-100 bg-gray-50/60">
+                    <div>
+                      <p className="text-sm font-semibold text-gray-800">
+                        {item.name}
+                        {item.isLoose && <span className="ml-1.5 px-1.5 py-0.5 rounded bg-amber-100 text-amber-700 text-[10px] font-bold uppercase">Loose</span>}
+                      </p>
+                      <p className="text-xs text-gray-500">
+                        {item.isLoose
+                          ? `₹${Number(item.pricePerKg ?? item.price).toFixed(2)}/kg × ${formatWeight(item.quantityGrams)}`
+                          : `₹${item.price} × ${item.quantity}`}
+                      </p>
+                    </div>
+                    <span className="text-sm font-bold text-primary-600">₹{lineTotal.toFixed(2)}</span>
+                  </div>
+                );
+              })}
+            </div>
+            <div className="p-4 border-t border-gray-100 text-right bg-gray-50">
+              <button onClick={() => setItemsModal(null)} className="px-6 py-2.5 bg-white border border-gray-200 text-gray-700 rounded-xl font-medium hover:bg-gray-50 transition-colors">Close</button>
+            </div>
+          </div>
         </div>
       )}
 

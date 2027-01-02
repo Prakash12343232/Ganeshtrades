@@ -9,7 +9,7 @@ const auditLogSchema = new mongoose.Schema({
     type: String,
     required: true,
     enum: [
-      'user_login', 'user_register', 'user_update', 'user_delete',
+      'user_login', 'user_register', 'user_update', 'user_delete', 'account_self_delete',
       'product_create', 'product_update', 'product_delete',
       'order_create', 'order_update', 'order_cancel',
       'payment_create', 'payment_update',
@@ -26,12 +26,24 @@ const auditLogSchema = new mongoose.Schema({
       'staff_create', 'staff_update', 'staff_deactivate',
       'partner_create', 'partner_update', 'partner_deactivate',
       'worker_pickup', 'worker_dispatch', 'worker_deliver', 'worker_fail',
-      'worker_payment_collect'
+      'worker_payment_collect',
+      // Phase 2: Khata control, Product requests, AI Supplier Bill Scanner
+      'khata_lock', 'khata_unlock',
+      'product_request_create', 'product_request_approve', 'product_request_reject', 'product_request_fulfill',
+      'bill_scan', 'bill_approve', 'bill_reject',
+      // GRAHAK AI: read-only customer simulation runs
+      'grahak_run_start', 'grahak_run_pause', 'grahak_run_resume', 'grahak_run_cancel'
     ]
   },
   entity: {
     type: String,
-    enum: ['user', 'product', 'order', 'payment', 'review', 'notification', 'settings', 'settlement', 'delivery', 'supplier', 'purchase_order', 'supplier_payment', 'expense', 'staff_profile', 'delivery_partner']
+    enum: [
+      'user', 'product', 'order', 'payment', 'review', 'notification', 'settings',
+      'settlement', 'delivery', 'supplier', 'purchase_order', 'supplier_payment',
+      'expense', 'staff_profile', 'delivery_partner',
+      'khata_control', 'product_request', 'supplier_bill',
+      'grahak_test_run'
+    ]
   },
   entityId: mongoose.Schema.Types.ObjectId,
   details: mongoose.Schema.Types.Mixed,
