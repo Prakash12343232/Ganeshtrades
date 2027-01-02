@@ -333,8 +333,8 @@ router.post('/:id/approve', protect, authorize('admin'), async (req, res) => {
       for (let idx = 0; idx < candidates.length; idx++) {
         const item = candidates[idx];
         if (item.recommendedAction !== 'create_new' || !(Number(item.quantityPurchased) > 0) ||
-            safeImageUrl(item.customImageUrl || item.imageSearch?.imageUrl)) continue;
-        const imageSearch = await searchProductImage({ name: item.rawName, brand: item.brand, packSize: item.packSize });
+            item.imageSearch?.suggestedImageUrl || safeImageUrl(item.customImageUrl || item.imageSearch?.imageUrl)) continue;
+        const imageSearch = await searchProductImage({ name: item.rawName, brand: item.brand, packSize: item.packSize }, { allowWebFallback: false });
         if (imageSearch.found) pendingPhotos.set(idx, imageSearch);
       }
     }
