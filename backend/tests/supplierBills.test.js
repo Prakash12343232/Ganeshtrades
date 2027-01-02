@@ -363,6 +363,31 @@ describe('Phase 2 — AI Supplier Bill Scanner & Safe Inventory Commit', () => {
     expect(isReliableImageUrl(p.image_front_url, '8901234567890')).toBe(false);
   });
 
+  test('Google Images fallback strips invoice noise and returns review-only exact-pack candidates', async () => {
+    const { productSearchName, webCandidateFor, searchGoogleImage } = require('../services/imageSearchService');
+    const input = { name: 'CDM CRACKLE 36G RS.50..', brand: 'Cadbury', packSize: '36g' };
+    const photo = 'https://cdn.example.com/crackle.jpg';
+    const hit = { title: 'Cadbury Dairy Milk Crackle Chocolate 36g', original: photo, link: 'https://www.example.com/crackle' };
+    expect(productSearchName(input.name, input.brand)).toBe('cadbury dairy milk crackle');
+    expect(productSearchName('PERK 10.3GX48 UNIT RS.5', 'Perk')).toBe('cadbury perk');
+    expect(webCandidateFor(input, [{ ...hit, title: 'Cadbury Dairy Milk Crackle 30g' }])).toBeNull();
+    expect(webCandidateFor(input, [{ ...hit, title: 'Cadbury Dairy Milk Fruit & Nut 36g' }])).toBeNull();
+    expect(webCandidateFor(input, [{ ...hit, original: 'https://127.0.0.1/photo.jpg' }])).toBeNull();
+    const original = process.env.SERPAPI_API_KEY;
+    process.env.SERPAPI_API_KEY = 'test-key';
+    const get = jest.spyOn(axios, 'get').mockResolvedValueOnce({ data: { images_results: [hit] } });
+    try {
+      const result = await searchGoogleImage(input, { found: false, imageUrl: '' });
+      expect(result).toMatchObject({ found: false, imageUrl: '', suggestedImageUrl: photo, source: 'google_images', confidence: 'review' });
+      expect(get).toHaveBeenCalledWith('https://serpapi.com/search.json', expect.objectContaining({
+        params: expect.objectContaining({ q: 'cadbury dairy milk crackle 36g India product pack', engine: 'google_images' })
+      }));
+    } finally {
+      if (original === undefined) delete process.env.SERPAPI_API_KEY;
+      else process.env.SERPAPI_API_KEY = original;
+    }
+  });
+
   test('new scan lines receive an exact photo without requiring a manual URL', async () => {
     process.env.PRODUCT_IMAGE_AUTO_SEARCH = 'true';
     const { enrichBillItems } = require('../services/billScannerService');

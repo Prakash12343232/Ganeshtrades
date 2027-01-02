@@ -117,6 +117,32 @@ describe('AdminBillScanner', () => {
     });
   });
 
+  it('previews a Google image candidate but only attaches after a deliberate selection', async () => {
+    const suggestion = 'https://cdn.example.com/masala.jpg';
+    const bill = {
+      ...pendingBill,
+      items: [pendingBill.items[0], {
+        ...pendingBill.items[1],
+        imageSearch: {
+          found: false, source: 'google_images', suggestedImageUrl: suggestion,
+          candidateTitle: 'MTR Garam Masala 100g', sourcePage: 'https://www.example.com/masala'
+        }
+      }]
+    };
+    getSupplierBill.mockResolvedValue({ data: { data: bill } });
+    render(<AdminBillScanner />);
+    fireEvent.click(await screen.findByRole('button', { name: /Review & Approve/i }));
+    expect(await screen.findByAltText('Suggested product photo')).toHaveAttribute('src', suggestion);
+    expect(screen.getByRole('link', { name: 'View source' })).toHaveAttribute('href', 'https://www.example.com/masala');
+    expect(screen.getByPlaceholderText(/Optional: auto photos/)).toHaveValue('');
+    fireEvent.click(screen.getByRole('button', { name: 'Use photo' }));
+    expect(screen.getByPlaceholderText(/Optional: auto photos/)).toHaveValue(suggestion);
+    fireEvent.click(screen.getByRole('button', { name: /Approve & Update Inventory/i }));
+    await waitFor(() => expect(approveSupplierBill).toHaveBeenCalledWith('b1', expect.objectContaining({
+      items: expect.arrayContaining([expect.objectContaining({ rawName: 'MTR Garam Masala', customImageUrl: suggestion })])
+    })));
+  });
+
   it('sanitizes raw JSON OCR errors, preserves the selected file on failure, and supports one-tap Retry Scan', async () => {
     const raw503 = 'AI OCR provider error (HTTP 503): {"error":{"code":503,"message":"This model is currently experiencing high demand.","status":"UNAVAILABLE"}}';
     scanSupplierBill

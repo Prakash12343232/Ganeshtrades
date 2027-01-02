@@ -345,7 +345,7 @@ export const fulfillProductRequest = (id) => API.put(`/product-requests/${id}/fu
 export const scanSupplierBill = (formData) =>
   API.post('/supplier-bills/scan', formData, {
     headers: { 'Content-Type': 'multipart/form-data' },
-    timeout: 45000
+    timeout: 90000
   });
 export const getSupplierBills = (params) => API.get('/supplier-bills', { params });
 export const getSupplierBill = (id) => API.get(`/supplier-bills/${id}`);

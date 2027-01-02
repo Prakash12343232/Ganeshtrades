@@ -531,7 +531,7 @@ async function enrichBillItems(extractedItems, allProducts, { runImageSearch = t
       }
     }
 
-    let imageSearch = {
+    const imageSearch = {
       searched: false,
       found: false,
       imageUrl: '',
@@ -540,14 +540,6 @@ async function enrichBillItems(extractedItems, allProducts, { runImageSearch = t
       manualImageRequired: false,
       message: ''
     };
-
-    if (matchStatus === 'new' && runImageSearch) {
-      imageSearch = await searchProductImage({
-        name: item.rawName,
-        brand: item.brand,
-        packSize: item.packSize
-      });
-    }
 
     enriched.push({
       lineIndex: item.lineIndex,
@@ -586,6 +578,23 @@ async function enrichBillItems(extractedItems, allProducts, { runImageSearch = t
     });
   }
 
+  // Bounded parallel queries keep multi-line bills responsive. A slow image
+  // provider is never allowed to prevent the inventory review.
+  if (runImageSearch) {
+    const newItems = enriched.filter(item => item.matchStatus === 'new');
+    const deadline = Date.now() + 35000;
+    for (let i = 0; i < newItems.length; i += 4) {
+      if (Date.now() >= deadline) {
+        for (const item of newItems.slice(i)) item.imageSearch = {
+          ...item.imageSearch, manualImageRequired: true, message: 'Automatic photo search paused; adding a photo is optional.'
+        };
+        break;
+      }
+      await Promise.all(newItems.slice(i, i + 4).map(async item => {
+        item.imageSearch = await searchProductImage({ name: item.rawName, brand: item.brand, packSize: item.packSize });
+      }));
+    }
+  }
   return enriched;
 }
 

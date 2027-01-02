@@ -75,9 +75,7 @@ services:
         sync: false
       - key: GEMINI_API_KEY
         sync: false
-      - key: GOOGLE_CSE_API_KEY
-        sync: false
-      - key: GOOGLE_CSE_CX
+      - key: SERPAPI_API_KEY
         sync: false
       - key: CLOUDINARY_CLOUD_NAME
         sync: false
