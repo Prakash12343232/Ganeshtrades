@@ -14,6 +14,7 @@ const { withTransaction } = require('../utils/transaction');
 const { parsePagination } = require('../utils/security');
 const { clientErrorMessage } = require('../utils/errors');
 const { invalidateCache } = require('../utils/cache');
+const { searchProductImage } = require('../services/imageSearchService');
 const {
   round2,
   normalizeUnit,
@@ -323,6 +324,21 @@ router.post('/:id/approve', protect, authorize('admin'), async (req, res) => {
       : undefined;
     const createPO = req.body?.createPurchaseOrder !== false;
 
+    // Retry photo lookup for older pending bills and uncertain lines changed to
+    // create_new. Do not call third-party services inside the inventory transaction.
+    const photoBill = await SupplierBill.findById(req.params.id).select('status items').lean();
+    const pendingPhotos = new Map();
+    if (photoBill?.status === 'pending_review') {
+      const candidates = reviewedItemsInput?.length ? reviewedItemsInput : photoBill.items;
+      for (let idx = 0; idx < candidates.length; idx++) {
+        const item = candidates[idx];
+        if (item.recommendedAction !== 'create_new' || !(Number(item.quantityPurchased) > 0) ||
+            safeImageUrl(item.customImageUrl || item.imageSearch?.imageUrl)) continue;
+        const imageSearch = await searchProductImage({ name: item.rawName, brand: item.brand, packSize: item.packSize });
+        if (imageSearch.found) pendingPhotos.set(idx, imageSearch);
+      }
+    }
+
     const result = await withTransaction(async (session) => {
       const existingQuery = SupplierBill.findById(req.params.id);
       if (session) existingQuery.session(session);
@@ -528,7 +544,10 @@ router.post('/:id/approve', protect, authorize('admin'), async (req, res) => {
           const newName = String(item.rawName || '').trim();
           const sellingPrice = round2(item.suggestedSellingPrice || item.mrp || purchasePrice);
           const wholesalePrice = round2(item.suggestedWholesalePrice || purchasePrice || sellingPrice);
-          const customImg = safeImageUrl(item.customImageUrl || item.imageSearch?.imageUrl);
+          const newPhoto = pendingPhotos.get(idx);
+          // An admin can clear a suggested photo without having it silently restored.
+          const photoCleared = item.customImageUrl === '' && Boolean(item.imageSearch?.imageUrl);
+          const customImg = photoCleared ? '' : safeImageUrl(item.customImageUrl || item.imageSearch?.imageUrl || newPhoto?.imageUrl);
 
           const payload = {
             name: item.packSize && !newName.toLowerCase().includes(item.packSize.toLowerCase())
@@ -558,7 +577,9 @@ router.post('/:id/approve', protect, authorize('admin'), async (req, res) => {
             ...item,
             lineIndex: item.lineIndex || idx + 1,
             recommendedAction: 'create_new',
-            matchedProduct: null
+            matchedProduct: null,
+            ...(photoCleared ? { imageSearch: { ...item.imageSearch, imageUrl: '', found: false, manualImageRequired: true } }
+              : newPhoto ? { imageSearch: newPhoto } : {})
           });
           pendingNewItems.push({ payload, poIndex, snapshotIndex });
           createdCount += 1;

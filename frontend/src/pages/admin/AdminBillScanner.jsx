@@ -519,15 +519,18 @@ export default function AdminBillScanner() {
                               <img src={item.customImageUrl} alt={item.rawName} width={40} height={40} loading="lazy" className="w-10 h-10 rounded-lg object-cover border border-navy-700" />
                             ) : (
                               <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-amber-500/15 text-amber-300 border border-amber-500/30 text-[11px] font-semibold">
-                                <FiImage className="w-3.5 h-3.5" /> Manual Image Required
+                                <FiImage className="w-3.5 h-3.5" /> Photo not found (optional)
                               </span>
+                            )}
+                            {item.imageSearch?.source === 'open_food_facts' && item.imageSearch?.found && item.customImageUrl === item.imageSearch.imageUrl && (
+                              <span className="text-xs text-mint-300">Auto-matched · Open Food Facts (CC BY-SA)</span>
                             )}
                             <input
                               type="url"
                               disabled={!isEditable}
                               value={item.customImageUrl || ''}
                               onChange={e => updateItemField(idx, { customImageUrl: e.target.value })}
-                              placeholder="Optional image URL (or add photo later in Admin Products)"
+                              placeholder="Optional: auto photos are copied on approval"
                               className="flex-1 min-w-[200px] px-3 py-1.5 bg-navy-900 border border-navy-700 rounded-lg text-xs text-white disabled:opacity-60"
                             />
                           </div>

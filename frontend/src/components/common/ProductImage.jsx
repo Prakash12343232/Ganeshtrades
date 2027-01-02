@@ -23,6 +23,9 @@ export default function ProductImage({
 
   const originalSrc = src;
   const resolvedSrc = resolveMediaUrl(originalSrc);
+  let openPhoto = false;
+  try { openPhoto = ['images.openfoodfacts.org', 'static.openfoodfacts.org'].includes(new URL(resolvedSrc).hostname); }
+  catch { /* local images do not need this attribution */ }
   const isValidSrc = resolvedSrc && typeof resolvedSrc === 'string' && resolvedSrc.trim() !== '' && !resolvedSrc.includes('default-product');
 
   if (!isValidSrc || hasError) {
@@ -62,6 +65,12 @@ export default function ProductImage({
         onError={() => setHasError(true)}
         loading="lazy"
       />
+      {openPhoto && isLoaded && (
+        <span className="absolute left-1 bottom-1 bg-black/70 text-white text-[9px] leading-tight px-1 py-0.5 rounded max-w-[95%]"
+          title="Photo: Open Food Facts contributors, CC BY-SA. Source and license on product details.">
+          Open Food Facts · CC BY-SA
+        </span>
+      )}
     </div>
   );
 }

@@ -42,13 +42,11 @@ const WEBP_BUFFER = Buffer.from([
 describe('Phase 2 — AI Supplier Bill Scanner & Safe Inventory Commit', () => {
   let admin, manager, customer, adminToken, managerToken, customerToken, supplier, existingUnitProduct, existingLooseProduct;
   const origGemini = process.env.GEMINI_API_KEY;
-  const origCseKey = process.env.GOOGLE_CSE_API_KEY;
-  const origCseCx = process.env.GOOGLE_CSE_CX;
+  const origAutoSearch = process.env.PRODUCT_IMAGE_AUTO_SEARCH;
 
   beforeEach(async () => {
     delete process.env.GEMINI_API_KEY;
-    delete process.env.GOOGLE_CSE_API_KEY;
-    delete process.env.GOOGLE_CSE_CX;
+    process.env.PRODUCT_IMAGE_AUTO_SEARCH = 'false';
 
     admin = await User.create({ name: 'Admin', mobile: '9333333301', password: 'password123', role: 'admin' });
     manager = await User.create({ name: 'Manager', mobile: '9333333302', password: 'password123', role: 'manager' });
@@ -87,10 +85,8 @@ describe('Phase 2 — AI Supplier Bill Scanner & Safe Inventory Commit', () => {
     jest.restoreAllMocks();
     if (origGemini !== undefined) process.env.GEMINI_API_KEY = origGemini;
     else delete process.env.GEMINI_API_KEY;
-    if (origCseKey !== undefined) process.env.GOOGLE_CSE_API_KEY = origCseKey;
-    else delete process.env.GOOGLE_CSE_API_KEY;
-    if (origCseCx !== undefined) process.env.GOOGLE_CSE_CX = origCseCx;
-    else delete process.env.GOOGLE_CSE_CX;
+    if (origAutoSearch !== undefined) process.env.PRODUCT_IMAGE_AUTO_SEARCH = origAutoSearch;
+    else delete process.env.PRODUCT_IMAGE_AUTO_SEARCH;
   });
 
   test('rejects invalid non-bill binary content (magic byte check) and customer access', async () => {
@@ -202,7 +198,7 @@ describe('Phase 2 — AI Supplier Bill Scanner & Safe Inventory Commit', () => {
     expect(bill.items[1].isLooseRestock).toBe(true);
     expect(bill.items[1].stockGramsToAdd).toBe(10000);
 
-    // Line 3 flagged as new product; without GOOGLE_CSE_API_KEY, manualImageRequired is true
+    // Line 3 flagged as new product; photo lookup disabled for this fixture.
     expect(bill.items[2].recommendedAction).toBe('create_new');
     expect(bill.items[2].imageSearch.manualImageRequired).toBe(true);
 
@@ -348,24 +344,63 @@ describe('Phase 2 — AI Supplier Bill Scanner & Safe Inventory Commit', () => {
     expect(neverCreated).toBeNull();
   });
 
-  test('Google CSE image search rejects watermarked domains and returns verified HTTPS image when configured', async () => {
-    const { searchProductImage } = require('../services/imageSearchService');
-    process.env.GOOGLE_CSE_API_KEY = 'cse-key';
-    process.env.GOOGLE_CSE_CX = 'cse-cx';
+  test('photo candidate requires exact brand, variant and normalized pack size', () => {
+    const { candidateFor, isReliableImageUrl, packOf } = require('../services/imageSearchService');
+    const p = {
+      code: '8901058850680', product_name: 'Maggi Masala Noodles', brands: ['xx:maggi'],
+      quantity: '280g', image_front_url: 'https://images.openfoodfacts.org/images/products/890/105/885/0680/front_en.5.400.jpg'
+    };
+    const wanted = { name: 'Maggi Masala Noodles', brand: 'Maggi', packSize: '280g' };
+    expect(candidateFor(wanted, [p])).toEqual(p);
+    expect(candidateFor({ ...wanted, brand: '' }, [p])).toEqual(p);
+    expect(candidateFor({ ...wanted, brand: 'Other' }, [p])).toBeNull();
+    expect(candidateFor({ ...wanted, packSize: '70g' }, [p])).toBeNull();
+    expect(candidateFor({ ...wanted, name: 'Maggi Cheese Masala Noodles' }, [p])).toBeNull();
+    expect(candidateFor({ ...wanted, name: 'Masala Noodles', brand: '' }, [p])).toBeNull();
+    expect(packOf('1 kg')).toEqual(packOf('1000g'));
+    expect(packOf('100 g x 2')).toBeNull();
+    expect(isReliableImageUrl('https://images.openfoodfacts.org.evil.test/image.jpg')).toBe(false);
+    expect(isReliableImageUrl(p.image_front_url, '8901234567890')).toBe(false);
+  });
 
-    jest.spyOn(axios, 'get').mockResolvedValueOnce({
-      data: {
-        items: [
-          { link: 'https://www.shutterstock.com/watermarked.jpg', displayLink: 'shutterstock.com' },
-          { link: 'https://cdn.example-grocer.in/mtr-masala.jpg', displayLink: 'example-grocer.in' }
-        ]
-      }
+  test('new scan lines receive an exact photo without requiring a manual URL', async () => {
+    process.env.PRODUCT_IMAGE_AUTO_SEARCH = 'true';
+    const { enrichBillItems } = require('../services/billScannerService');
+    const imageUrl = 'https://images.openfoodfacts.org/images/products/890/105/885/0680/front_en.5.400.jpg';
+    const get = jest.spyOn(axios, 'get').mockResolvedValueOnce({ data: { hits: [{
+      code: '8901058850680', product_name: 'Maggi Masala Noodles', brands: ['xx:maggi'], quantity: '280g', image_front_url: imageUrl
+    }] } });
+    const items = await enrichBillItems([{
+      lineIndex: 1, rawName: 'Maggi Masala Noodles', brand: 'Maggi', packSize: '280g',
+      category: 'packaged_food', unit: 'packet', quantityPurchased: 2, purchasePrice: 50, mrp: 60
+    }], []);
+    expect(items[0].matchStatus).toBe('new');
+    expect(items[0].imageSearch).toMatchObject({ found: true, imageUrl, manualImageRequired: false, source: 'open_food_facts' });
+    expect(get).toHaveBeenCalledTimes(1);
+  });
+
+  test('automatically attaches exact licensed pack photo when approving an old pending bill', async () => {
+    process.env.PRODUCT_IMAGE_AUTO_SEARCH = 'true';
+    const code = '8901234567890';
+    const photo = `https://images.openfoodfacts.org/images/products/890/123/456/7890/front_en.1.400.jpg`;
+    jest.spyOn(axios, 'get').mockResolvedValueOnce({ data: { hits: [
+      { code, product_name: 'MTR Garam Masala', brands: ['xx:mtr'], quantity: '100g', image_front_url: photo }
+    ] } });
+    const bill = await SupplierBill.create({
+      uploadedBy: admin._id, supplier: supplier._id, status: 'pending_review', extractionStatus: 'parsed',
+      invoiceNumber: 'AUTO-PHOTO-TEST', items: [{
+        lineIndex: 1, rawName: 'MTR Garam Masala', brand: 'MTR', packSize: '100g',
+        category: 'spices', quantityPurchased: 2, purchasePrice: 35, suggestedSellingPrice: 50,
+        recommendedAction: 'create_new'
+      }]
     });
-
-    const found = await searchProductImage({ name: 'MTR Garam Masala', brand: 'MTR', packSize: '100g' });
-    expect(found.found).toBe(true);
-    expect(found.imageUrl).toBe('https://cdn.example-grocer.in/mtr-masala.jpg');
-    expect(found.manualImageRequired).toBe(false);
+    const res = await request(app).post(`/api/supplier-bills/${bill._id}/approve`)
+      .set('Authorization', `Bearer ${adminToken}`).send({ createPurchaseOrder: false });
+    expect(res.statusCode).toBe(200);
+    const product = await Product.findOne({ name: /MTR Garam Masala/i });
+    expect(product.image).toBe(photo);
+    expect(product.images).toEqual([photo]);
+    expect(res.body.data.items[0].imageSearch.source).toBe('open_food_facts');
   });
 
   test('accepts authentic PDF, JPG, and WebP bills and sends API key via x-goog-api-key header', async () => {

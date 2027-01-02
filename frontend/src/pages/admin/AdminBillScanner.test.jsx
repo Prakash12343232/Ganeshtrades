@@ -87,7 +87,7 @@ describe('AdminBillScanner', () => {
     });
   });
 
-  it('loads scanned bill history, opens review workspace with Manual Image Required & default price protection, and commits on admin approval', async () => {
+  it('loads scanned bill history, opens review workspace with Photo not found (optional) & default price protection, and commits on admin approval', async () => {
     render(<AdminBillScanner />);
 
     expect(await screen.findByText('Inv #INV-101')).toBeInTheDocument();
@@ -95,7 +95,7 @@ describe('AdminBillScanner', () => {
 
     expect(await screen.findByText('Fortune Mustard Oil 1L')).toBeInTheDocument();
     expect(screen.getByText('MTR Garam Masala')).toBeInTheDocument();
-    expect(screen.getByText(/Manual Image Required/i)).toBeInTheDocument();
+    expect(screen.getByText(/Photo not found \(optional\)/i)).toBeInTheDocument();
 
     // Price update checkbox MUST start unchecked to protect existing prices
     const priceCheckbox = screen.getByRole('checkbox', { name: /Approve Price Update/i });
