@@ -525,6 +525,17 @@ export default function AdminBillScanner() {
                             {item.imageSearch?.source === 'open_food_facts' && item.imageSearch?.found && item.customImageUrl === item.imageSearch.imageUrl && (
                               <span className="text-xs text-mint-300">Auto-matched · Open Food Facts (CC BY-SA)</span>
                             )}
+                            {!item.customImageUrl && isEditable && item.imageSearch?.source === 'google_images' && item.imageSearch?.suggestedImageUrl && (
+                              <div className="flex w-full flex-wrap items-center gap-3 rounded-lg border border-amber-500/30 p-2">
+                                <img src={item.imageSearch.suggestedImageUrl} alt="Suggested product photo" width={72} height={72} loading="lazy" referrerPolicy="no-referrer" className="h-16 w-16 rounded object-contain" />
+                                <div className="min-w-0 flex-1 text-xs">
+                                  <p>Google Images suggestion: {item.imageSearch.candidateTitle}</p>
+                                  <a href={item.imageSearch.sourcePage} target="_blank" rel="noreferrer" className="text-mint-500 underline">View source</a>
+                                  <p className="text-slate-400">Confirm exact packaging and that you have permission to use this image.</p>
+                                </div>
+                                <button type="button" onClick={() => updateItemField(idx, { customImageUrl: item.imageSearch.suggestedImageUrl })} className="rounded-lg bg-mint-600 px-3 py-2 text-xs font-semibold text-white">Use photo</button>
+                              </div>
+                            )}
                             <input
                               type="url"
                               disabled={!isEditable}
