@@ -11,7 +11,7 @@ const GOOGLE_IMAGES_URL = 'https://serpapi.com/search.json';
 const WEB_SOURCE = 'google_images';
 let webRequests = [];
 const webCache = new Map();
-const webBreaker = getCircuitBreaker('google_images_search', { failureThreshold: 1, resetTimeoutMs: 60000 });
+const webBreaker = getCircuitBreaker('google_images_search', { failureThreshold: 2, resetTimeoutMs: 60000 });
 const PHOTO_HOSTS = new Set(['images.openfoodfacts.org', 'static.openfoodfacts.org']);
 const RATE_LIMIT = 8; // below the documented 10 searches/minute/IP
 const CACHE_LIMIT = 250;
@@ -123,7 +123,8 @@ async function searchGoogleImage(input, fallback) {
   try {
     const { data } = await webBreaker.execute(() => axios.get(GOOGLE_IMAGES_URL, {
       params: { engine: 'google_images', q, gl: 'in', hl: 'en', google_domain: 'google.co.in', safe: 'active', api_key: apiKey },
-      timeout: 4000, maxRedirects: 0, maxContentLength: 2 * 1024 * 1024
+      // Live exact-size query measured 7.11s; allow normal provider latency.
+      timeout: 14000, maxRedirects: 0, maxContentLength: 2 * 1024 * 1024
     }));
     if (data?.error) return fallback;
     const candidate = webCandidateFor(input, data?.images_results);
