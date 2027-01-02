@@ -582,7 +582,7 @@ async function enrichBillItems(extractedItems, allProducts, { runImageSearch = t
   // provider is never allowed to prevent the inventory review.
   if (runImageSearch) {
     const newItems = enriched.filter(item => item.matchStatus === 'new');
-    const deadline = Date.now() + 22000;
+    const deadline = Date.now() + 35000;
     for (let i = 0; i < newItems.length; i += 4) {
       if (Date.now() >= deadline) {
         for (const item of newItems.slice(i)) item.imageSearch = {
