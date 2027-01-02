@@ -251,6 +251,17 @@ export default function ProductDetail() {
                 </span>
               )}
               <ProductImage src={selectedImage || product.image} alt={product.name} />
+              {(() => {
+                try {
+                  const photo = new URL(selectedImage || product.image);
+                  const code = photo.pathname.match(/^\/images\/products\/([0-9/]+)\/front/)?.[1]?.replace(/\//g, '');
+                  if (!['images.openfoodfacts.org', 'static.openfoodfacts.org'].includes(photo.hostname) || !code) return null;
+                  return <div className="absolute bottom-7 left-2 z-10 rounded bg-black/75 px-2 py-1 text-[11px] text-white">
+                    Photo: <a className="underline" href={`https://world.openfoodfacts.org/product/${code}`} target="_blank" rel="noopener noreferrer">Open Food Facts contributors</a>
+                    {' · '}<a className="underline" href="https://creativecommons.org/licenses/by-sa/3.0/" target="_blank" rel="noopener noreferrer">CC BY-SA</a>
+                  </div>;
+                } catch { return null; }
+              })()}
             </div>
 
             {/* Gallery Thumbnails */}
